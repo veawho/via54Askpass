@@ -1,4 +1,4 @@
-# askpass-agent
+﻿# askpass-agent
 
 **A cross-platform secure prompt for AI agents.** When an agent needs a password,
 an API key, a TOTP code or a passphrase, it opens a native dialog on the human's
@@ -7,16 +7,24 @@ reads goes to `stderr`. The secret never enters the conversation, the logs, the
 shell history or the process argument list.
 
 ```
- ┌──────────┐   askpass secret --title "GitHub" --prompt "Personal access token"
- │ AI agent │ ─────────────────────────────────────────────────────────┐
- └──────────┘                                                          │
-        ▲                                                              ▼
-        │  stdout: ghp_xxxxxxxx  (one line, nothing else)      ┌───────────────┐
-        └──────────────────────────────────────────────────── │  桌面弹窗      │
-                                                              │  •••••••••••  │
-                                                              └───────────────┘
+┌───────────────────────────────────────────────┐
+│  AI agent                                     │
+│    │  askpass secret --prompt "Personal token" │
+     ▼
+┌───────────────────────────────────────────────┐
+│  [via54Lab]  SECURE INPUT               ✕     │
+│                                               │
+│  GitHub                                       │
+│  Personal access token                        │
+│  ┌─────────────────────────────────────────┐  │
+│  │ ••••••••••••••••••                      │  │
+│  └─────────────────────────────────────────┘  │
+│                        Cancel     Confirm     │
+└───────────────────────────────────────────────┘
+     │
+     ▼
+  stdout: ghp_xxxxxxxx   (one line, nothing else)
 ```
-
 Windows · macOS · Linux. Python 3.8+. Standard library only. Single file.
 
 ---
@@ -85,6 +93,9 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\bin\askpass.py" -Target 
 | `--timeout` | `120` | seconds, `0` waits forever |
 | `--json` | off | structured output on stdout |
 | `--backend` | `auto` | `tk` `osascript` `zenity` `kdialog` `tty` |
+| `--source` | empty | who is asking (agent or script name), shown in the dialog header |
+| `--theme` | `auto` | `auto` `light` `dark`, the branded surface theme |
+| `--ui` | `brand` | `brand` (via54Lab surface) or `classic` (plain native widgets) |
 
 ### `secret` options
 
@@ -94,6 +105,12 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\bin\askpass.py" -Target 
 | `--charset any\|digits\|alnum` | character validation |
 | `--allow-empty` | accept an empty answer |
 | `--no-mask` | show what is typed (for identifiers, not for secrets) |
+
+### `confirm` options
+
+| Option | Meaning |
+|---|---|
+| `--command` | the exact command being approved, rendered verbatim in the dialog |
 
 ---
 
@@ -165,6 +182,22 @@ snippet you can paste into an agent's system prompt.
 
 ---
 
+## Branded UI (via54Lab)
+
+The default surface follows the via54Lab BIS/CIS v5.0 tokens rather than looking like a raw toolkit dialog: Deep Navy scrim, `#0866FF` primary, the 8 pt spacing grid (4/8/12/16/24/32/48), a 44 px header carrying the Tier 2 navbar lockup, a status pill, an optional countdown rail, and a 12/14/16 px type scale held at AA or better. Secret and TOTP dialogs use the 520 px micro-dialog width, confirm dialogs the 390 px one.
+
+| State | Light | Dark |
+|---|---|---|
+| secret | ![](docs/screenshots/ui-secret-light.png) | ![](docs/screenshots/ui-secret-dark.png) |
+| TOTP | ![](docs/screenshots/ui-totp-light.png) | — |
+| confirm | ![](docs/screenshots/ui-confirm-light.png) | — |
+
+- `--theme auto` follows the OS: Windows apps setting, macOS appearance, GNOME `color-scheme`.
+- `--ui classic` falls back to plain native widgets for hosts that must stay unstyled.
+- The lockup and mark are embedded as base64 in `askpass_brand_assets.py`; no Pillow or Cairo is needed at runtime.
+- Brand assets are © via54Lab / Devin Wei and are not covered by the MIT license that covers the code.
+- Token-by-token mapping, structure and platform caveats: [docs/brand-ui.md](docs/brand-ui.md).
+
 ## Exit codes
 
 | Code | Meaning | What an agent should do |
@@ -201,6 +234,25 @@ Force one with `--backend tk` or the `ASKPASS_BACKEND=tk` environment variable.
 
 ---
 
+## Drop-in: SSH_ASKPASS / SUDO_ASKPASS / GIT_ASKPASS
+
+OpenSSH, sudo and git invoke the helper with a single positional argument holding the prompt text. Turn protocol mode on in one of two ways:
+
+```bash
+export ASKPASS_PROTOCOL=1
+export SSH_ASKPASS=/path/to/askpass.py
+export SSH_ASKPASS_REQUIRE=force
+ssh -o PreferredAuthentications=publickey host
+```
+
+```powershell
+$env:ASKPASS_PROTOCOL = "1"
+$env:SUDO_ASKPASS = "C:\path\askpass.py"
+sudo -A whoami
+```
+
+Naming the executable `ssh-askpass`, `sudo-askpass` or `git-askpass` enables protocol mode without the variable. Unknown sub-commands still exit `2`, so a typo never turns into a blocking dialog.
+
 ## Security model
 
 **What it guarantees.** The value is read from a dialog the agent cannot see,
@@ -221,13 +273,48 @@ Vault, a sealed file) when you need persistence.
   The `tk` backend keeps it in-process.
 - A graphical dialog needs a real desktop session. Under a Windows service, a
   scheduled task with "run whether user is logged on or not", or an SSH session
-  without display forwarding, there is no window to show — `askpass` exits `3`
+  without display forwarding, there is no window to show —`askpass` exits `3`
   rather than hanging. This is intentional: a prompt nobody can see is worse
   than a clean failure.
 - Remote hosts (NAS, routers, cloud VMs) have no desktop. Prompt locally, then
   deliver over SSH or an API. Do not run the dialog on the far side.
 
 ---
+
+## Positioning against existing askpass tools
+
+Surveyed on 2026-12-17 with `gh search repos` and `gh api`; star counts are as reported that day. Full notes: [docs/competitors.md](docs/competitors.md).
+
+| Project | Stars | Stack | What it does | Where it stops short |
+|---|---|---|---|---|
+| [theseal/ssh-askpass](https://github.com/theseal/ssh-askpass) | 228 | AppleScript | macOS confirm dialog for `ssh-add -c` | macOS only, confirm only, returns no secret |
+| [r-lib/askpass](https://github.com/r-lib/askpass) | 88 | R | password entry for R, git and ssh | R runtime; in-process API, no CLI contract |
+| [Seldaek/hidden-input](https://github.com/Seldaek/hidden-input) | 79 | C++ | non-echoing password prompt on Windows | Windows console only, no GUI session path |
+| [GlassOnTin/secure-askpass](https://github.com/GlassOnTin/secure-askpass) | 29 | Python | stores a sudo password encrypted with an SSH key | single purpose, persists the secret |
+| [lxqt/lxqt-openssh-askpass](https://github.com/lxqt/lxqt-openssh-askpass) | 22 | C++ | SSH agent password dialog | Linux + Qt/X11 stack required |
+| [jdx/password-prompt](https://github.com/jdx/password-prompt) | 22 | JS | Node cross-platform password prompt | archived; library, not a process helper |
+| [crypdick/sudoplz](https://github.com/crypdick/sudoplz) | 10 | Python | approve agent sudo requests | sudo approval loop, POSIX only |
+| [patdx/sido-askpass](https://github.com/patdx/sido-askpass) | 1 | Go | SUDO_ASKPASS shim for tmux and headless agents | one mode, no cross-platform GUI |
+| [svanichkin/Secrets-service](https://github.com/svanichkin/Secrets-service) | 1 | Go | local service for GUI password and permission requests | daemon + client, not an in-process helper |
+| [moltenkaizen/sudo-for-ai-agents](https://github.com/moltenkaizen/sudo-for-ai-agents) | 0 | Shell | macOS GUI sudo helper for coding agents | macOS only, sudo only |
+| askpass-agent | — | Python | secret, TOTP and confirm on Windows, macOS and Linux, branded surface | — |
+
+Nobody in that list combines the four things this tool is built around:
+
+1. **one process contract** —value on stdout, prompts on stderr, meaningful exit codes, so any language can call it;
+2. **three input modes** —secret with validation, 6-digit TOTP, yes/no gate;
+3. **all three desktops** —Tk on Windows and macOS, zenity/kdialog on Linux, TTY as last resort;
+4. **a designed surface** —one visual language instead of each host's default toolkit look.
+
+### What the survey changed in this tool
+
+| Idea | Source | Adopted as |
+|---|---|---|
+| tell the human **who** is asking | `sudoplz`, `sudo-for-ai-agents`, `Secrets-service` | `--source`, rendered in the dialog header |
+| show the **exact command being approved** | `sudoplz`, `sudo-for-ai-agents` | `--command` on `confirm`, printed verbatim in a monospace strip |
+| run as a drop-in **askpass protocol** helper | `sido-askpass`, `r-lib/askpass`, `askpass-trampoline` | `ASKPASS_PROTOCOL=1`, or execute it as `ssh-askpass` |
+
+Deliberately not adopted: storing or decrypting credentials (`secure-askpass`, `rbw`, 1Password helpers). This tool is a **prompt**, not a vault; keeping it stateless is what makes it safe to hand to an agent.
 
 ## Testing the GUI without a human
 
@@ -236,7 +323,7 @@ Set `ASKPASS_SELFTEST_VALUE` and the `tk` backend fills and submits itself after
 
 ```bash
 ASKPASS_SELFTEST_VALUE=hunter2 askpass secret --title test --prompt test
-# → hunter2   (exit 0)
+# →hunter2   (exit 0)
 ```
 
 ---
@@ -244,7 +331,7 @@ ASKPASS_SELFTEST_VALUE=hunter2 askpass secret --title test --prompt test
 ## FAQ
 
 **Can an agent use this for anything it needs typed in?**
-Yes — passwords, API keys, tokens, TOTP codes, recovery codes, e-mail addresses,
+Yes —passwords, API keys, tokens, TOTP codes, recovery codes, e-mail addresses,
 captcha answers relayed by a human, passphrases for encrypted archives. The tool
 does not care what the string means; it only asks, validates and returns.
 
@@ -278,11 +365,11 @@ MIT. See [LICENSE](LICENSE).
 
 ## 中文说明
 
-**用途**：给 AI agent 一个安全取值的入口。agent 需要密码、API Key、验证码、
-口令时，在人的桌面上弹出原生对话框；值只走 `stdout` 一行，提示和错误走
-`stderr`。密钥不进对话、不进日志、不进 shell 历史、不进进程参数列表。
+**用途**：给 AI agent 一个安全取值的入口。agent 需要密码、API Key、验证码、口令时，在人的桌面上弹出原生对话框；值只走 `stdout` 一行，提示和错误走 `stderr`。密钥不进对话、不进日志、不进 shell 历史、不进进程参数列表。
 
 **平台**：Windows / macOS / Linux，Python 3.8+，零第三方依赖，单文件。
+
+**界面**：默认使用 via54Lab 品牌弹窗（BIS/CIS v5.0 令牌），支持 `--theme light|dark|auto` 与 `--ui brand|classic`；`--source` 在标题栏标明谁在请求，`confirm` 的 `--command` 原文展示待批准命令。
 
 **常用命令**
 
@@ -293,13 +380,12 @@ askpass confirm --title "部署" --prompt "推送到生产环境？" --timeout 3
 askpass check --json
 ```
 
-**退出码**：`0` 成功 / `1` 用户取消 / `2` 参数错误 / `3` 无可用后端（无桌面、无终端）/
-`4` 超时 / `5` 校验失败。
+**退出码**：`0` 成功 / `1` 用户取消 / `2` 参数错误 / `3` 无可用后端（无桌面、无终端）/ `4` 超时 / `5` 校验失败。
 
 **三条边界**
 
-1. 必须有交互桌面。服务、计划任务、无显示转发的 SSH 会话里没有窗口可弹，
-   工具会直接以 `3` 退出，而不是挂死等超时。
+1. 必须有交互桌面。服务、计划任务、无显示转发的 SSH 会话里没有窗口可弹，工具会直接以 `3` 退出，而不是挂死等超时。
 2. 远端机器没有桌面。正确姿势是在人所在的机器上弹窗取到值，再经 SSH/API 下发。
-3. 它只做传输，不做存储与加密。需要持久化请配合 age / sops / Keychain /
-   Credential Manager / Vault 等真正的凭据库使用。
+3. 它只做传递，不做存储与加密。需要持久化请配合 age / sops / Keychain / Credential Manager / Vault 等真正的凭据库使用。
+
+**与同类项目的差异**：GitHub 上现有的 askpass 工具多数只解决单点问题（macOS 确认框、Windows 不回显输入、R 语言入口、sudo 审批循环）。本项目同时做到：统一进程契约、secret/TOTP/confirm 三种模式、三平台覆盖、统一品牌视觉。详见 [docs/competitors.md](docs/competitors.md)。

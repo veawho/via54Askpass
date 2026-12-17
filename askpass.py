@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """askpass-agent - a cross-platform secure prompt for AI agents.
 
@@ -29,7 +29,12 @@ import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
-__version__ = "1.0.0"
+try:
+    import askpass_brand
+except Exception:  # branded surface is optional
+    askpass_brand = None
+
+__version__ = "1.2.0"
 
 EXIT_OK = 0
 EXIT_CANCEL = 1
@@ -72,6 +77,10 @@ class PromptConfig:
     mask: bool = True
     backend: str = "auto"
     as_json: bool = False
+    theme: str = "auto"
+    ui: str = "brand"
+    requestor: str = ""
+    command: str = ""
     extra: dict = field(default_factory=dict)
 
 
@@ -140,9 +149,11 @@ def backend_candidates():
     if system == "windows":
         order = ["tk", "tty"]
     elif system == "darwin":
-        order = ["osascript", "tk", "tty"]
+        # Branded surface first: the via54Lab dialog is the canonical look,
+        # osascript is kept as a native fallback only.
+        order = ["tk", "osascript", "tty"]
     else:
-        order = ["zenity", "kdialog", "tk", "tty"]
+        order = ["tk", "zenity", "kdialog", "tty"]
     return order
 
 
@@ -164,7 +175,43 @@ def backend_available(name: str) -> bool:
 # backend: tkinter (Windows / macOS / Linux)
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# backend: via54Lab branded surface (EI/EIS micro popup)
+# --------------------------------------------------------------------------
+
+def brand_surface_ready() -> bool:
+    """True when the branded via54Lab dialog can be shown here."""
+    return (
+        askpass_brand is not None
+        and has_module("tkinter")
+        and has_gui_session()
+        and askpass_brand.available()
+    )
+
+
 def backend_tk(cfg: PromptConfig) -> str:
+    """Show the via54Lab branded prompt, with the classic Tk dialog as fallback."""
+    if not has_module("tkinter"):
+        raise BackendUnavailable("tkinter is not installed")
+
+    if cfg.ui != "classic" and brand_surface_ready():
+        try:
+            return askpass_brand.run(cfg, selftest=os.environ.get(SELFTEST_ENV))
+        except (PromptCancelled, PromptTimeout, BackendUnavailable):
+            raise
+        except TimeoutError as exc:
+            raise PromptTimeout(str(exc) or "timed out")
+        except KeyboardInterrupt:
+            raise PromptCancelled()
+        except RuntimeError as exc:      # no usable display / Tk init failed
+            raise BackendUnavailable(str(exc))
+        except Exception as exc:          # a paint bug must never kill the caller
+            raise BackendUnavailable("brand surface failed: %s" % exc)
+
+    return _backend_tk_classic(cfg)
+
+
+def _backend_tk_classic(cfg: PromptConfig) -> str:
     if not has_module("tkinter"):
         raise BackendUnavailable("tkinter is not installed")
 
@@ -629,8 +676,23 @@ def cmd_check(cfg: PromptConfig) -> int:
         "executable": sys.executable,
         "gui_session": has_gui_session(),
         "tty": has_tty(),
+        "brand": {
+            "design_system": "via54Lab BIS/CIS v5.0 EI/EIS micro popup",
+            "module": askpass_brand is not None,
+            "assets": bool(askpass_brand is not None and askpass_brand.available()),
+            "name": getattr(askpass_brand, "BRAND", {}).get("name", "via54 Askpass"),
+            "version": getattr(askpass_brand, "BRAND", {}).get("version", ""),
+            "theme": (askpass_brand.resolve_theme(getattr(cfg, "theme", "auto"))
+                      if askpass_brand is not None else getattr(cfg, "theme", "auto")),
+            "ui": getattr(cfg, "ui", "brand"),
+            "branded_surface": brand_surface_ready(),
+        },
         "backends": [
-            {"name": name, "available": backend_available(name)}
+            {
+                "name": name,
+                "available": backend_available(name),
+                "branded": name == "tk" and brand_surface_ready(),
+            }
             for name in backend_candidates() if name != "tty"
         ],
     }
@@ -648,6 +710,16 @@ def cmd_check(cfg: PromptConfig) -> int:
         sys.stdout.write(f"python     : {info['python']}\n")
         sys.stdout.write(f"gui session: {info['gui_session']}\n")
         sys.stdout.write(f"tty        : {info['tty']}\n")
+        brand = info["brand"]
+        sys.stdout.write(
+            "brand ui   : %s %s (%s, %s)\n"
+            % (
+                brand["name"],
+                brand["version"],
+                brand["theme"],
+                "branded" if brand["branded_surface"] else "classic",
+            )
+        )
         for item in info["backends"]:
             sys.stdout.write(f"  backend {item['name']:<10}: {'available' if item['available'] else 'missing'}\n")
         sys.stdout.write(f"selected   : {usable or 'none'}\n")
@@ -682,6 +754,12 @@ def build_parser() -> argparse.ArgumentParser:
                        help="emit structured JSON instead of a bare line")
         p.add_argument("--backend", default="auto",
                        help="auto | tk | osascript | zenity | kdialog | tty")
+        p.add_argument("--source", dest="source", default="",
+                       help="who is asking (agent name / script), shown in the dialog header")
+        p.add_argument("--theme", default="auto", choices=["auto", "light", "dark"],
+                       help="branded surface theme; auto follows the desktop")
+        p.add_argument("--ui", default="brand", choices=["brand", "classic"],
+                       help="brand = via54Lab branded surface, classic = plain Tk dialog")
 
     secret = sub.add_parser("secret", help="ask for a password / API key / any secret")
     add_common(secret)
@@ -697,10 +775,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     confirm = sub.add_parser("confirm", help="ask a yes/no question")
     add_common(confirm)
+    confirm.add_argument("--command", dest="command_text", default="",
+                         help="the exact command being approved, shown verbatim")
     confirm.set_defaults(mode="confirm")
 
     check = sub.add_parser("check", help="report environment readiness")
     check.add_argument("--json", dest="as_json", action="store_true")
+    check.add_argument("--theme", default="auto", choices=["auto", "light", "dark"])
+    check.add_argument("--ui", default="brand", choices=["brand", "classic"])
 
     backends = sub.add_parser("backends", help="list candidate backends")
     backends.add_argument("--json", dest="as_json", action="store_true")
@@ -708,14 +790,60 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+COMMANDS = ("secret", "totp", "confirm", "check", "backends", "version")
+PROTOCOL_NAMES = (
+    "ssh-askpass", "ssh-askpass.exe",
+    "sudo-askpass", "sudo-askpass.exe",
+    "git-askpass", "git-askpass.exe",
+)
+
+
+def protocol_mode(exe_name: str) -> bool:
+    """True when we are being driven by OpenSSH / sudo / git as an askpass helper."""
+    flag = os.environ.get("ASKPASS_PROTOCOL", "").strip().lower()
+    if flag in ("1", "true", "yes", "on"):
+        return True
+    return os.path.basename(exe_name).lower() in PROTOCOL_NAMES
+
+
+def askpass_protocol_config(raw):
+    """Map the askpass protocol (SSH_ASKPASS & friends) onto a prompt config.
+
+    OpenSSH, sudo and git all invoke the helper with a single positional
+    argument that holds the prompt text. Supporting it means the tool can be
+    dropped into SSH_ASKPASS / SUDO_ASKPASS / GIT_ASKPASS as-is.
+    """
+    return PromptConfig(
+        mode="secret",
+        title=os.environ.get("ASKPASS_TITLE", "SSH 凭据请求"),
+        prompt=raw,
+        timeout=DEFAULT_TIMEOUT,
+        requestor=os.environ.get("ASKPASS_SOURCE", "").strip(),
+        theme=os.environ.get("ASKPASS_THEME", "auto"),
+        ui=os.environ.get("ASKPASS_UI", "brand"),
+    )
+
+
 def main(argv=None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    exe_name = sys.argv[0]
+    if (
+        raw_argv
+        and not raw_argv[0].startswith("-")
+        and raw_argv[0] not in COMMANDS
+        and protocol_mode(exe_name)
+    ):
+        return run_prompt(askpass_protocol_config(" ".join(raw_argv)))
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        return cmd_check(PromptConfig(as_json=getattr(args, "as_json", False)))
+        return cmd_check(PromptConfig(as_json=getattr(args, "as_json", False), theme=getattr(args, "theme", "auto"),
+                                  ui=getattr(args, "ui", "brand")))
     if args.command == "backends":
-        return cmd_backends(PromptConfig(as_json=getattr(args, "as_json", False)))
+        return cmd_backends(PromptConfig(as_json=getattr(args, "as_json", False), theme=getattr(args, "theme", "auto"),
+                                     ui=getattr(args, "ui", "brand")))
     if not args.command:
         parser.print_help(sys.stderr)
         return EXIT_USAGE
@@ -727,6 +855,10 @@ def main(argv=None) -> int:
         timeout=args.timeout,
         backend=args.backend,
         as_json=args.as_json,
+        theme=getattr(args, "theme", "auto"),
+        ui=getattr(args, "ui", "brand"),
+        requestor=getattr(args, "source", "") or "",
+        command=getattr(args, "command_text", "") or "",
     )
 
     if args.command == "secret":
