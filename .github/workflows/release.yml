@@ -1,0 +1,163 @@
+name: release
+
+# 单平台发布流水线（via54Askpass 是纯标准库单文件工具，产物三平台通用，不需要 PyInstaller）：
+#   * verify   版本一致性（tag vs askpass.py / askpass_brand.py / README）+ py_compile 语法检查
+#   * smoke    三平台（ubuntu / windows / macos）× 多解释器冒烟矩阵
+#   * package  打包 via54Askpass-<ver>.zip + via54askpass-<ver>.pyz + SHA256SUMS.txt
+#   * publish  创建 GitHub Release，上传附件，再下载回来重算 SHA256 做回读校验
+#
+# 设计约束（2026-12）：
+#   1. 版本号三处一致是硬门槛：tag 打错、或改了代码漏改 README 的版本行，一律在 verify
+#      阶段失败，不进入打包，避免产出"产物自述版本与 tag 不符"的 Release。
+#   2. 控制台编码：Windows 运行器为 cp1252，脚本内中文 print 会 UnicodeEncodeError，
+#      故全局注入 PYTHONUTF8 / PYTHONIOENCODING，脚本侧亦调用 scripts/_console.py 兜底。
+#   3. 平台冒烟为 continue-on-error：产物是纯 Python 源码包与 zipapp，没有平台二进制，
+#      某平台冒烟失败不阻断发布（失败详情仍留在该 job 日志与检查列表里）。
+#   4. 运行器不追 latest：固定 ubuntu-22.04，避免 ubuntu-latest 升版后行为漂移。
+#   5. 发布可重入：Release 已存在时改用 gh release upload --clobber，重跑不会红。
+#   6. 回读校验：publish 最后一步把附件重新下载回来并再跑一次 scripts/verify_release.py，
+#      杜绝"上传成功但资产损坏/缺失"。
+#   7. 工作流只调用仓库内脚本（check_version / build_release / verify_release），
+#      与本地 scripts/release.ps1 共用同一套校验逻辑，不做第二套实现。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  verify:
+    name: 版本与语法校验
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 版本一致性（tag 与三处版本来源）
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            python scripts/check_version.py --tag "${GITHUB_REF_NAME}"
+          else
+            echo "非 tag 触发（${GITHUB_REF}），仅校验三处版本来源"
+            python scripts/check_version.py
+          fi
+      - name: 语法检查（py_compile）
+        run: |
+          set -euo pipefail
+          python -m compileall -q \
+            askpass.py askpass_brand.py askpass_brand_assets.py \
+            examples tests tools scripts
+
+  smoke:
+    name: 冒烟（${{ matrix.label }}）
+    needs: verify
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            python: "3.8"
+            label: linux-py38
+          - os: ubuntu-22.04
+            python: "3.11"
+            label: linux-py311
+          - os: ubuntu-22.04
+            python: "3.13"
+            label: linux-py313
+          - os: windows-latest
+            python: "3.11"
+            label: windows-py311
+          - os: macos-latest
+            python: "3.11"
+            label: macos-py311
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 冒烟测试（无 GUI 环境自动跳过 tk 相关项）
+        run: python tests/smoke.py
+
+  package:
+    name: 打包发布产物
+    needs: verify
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 打包（源码 zip + 单文件 zipapp + SHA256SUMS.txt）
+        run: python scripts/build_release.py --clean
+      - name: 产物自检（清单 / SHA256 / zip 成员 / zipapp 实际可运行）
+        run: python scripts/verify_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: |
+            dist/via54Askpass-*.zip
+            dist/via54askpass-*.pyz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: 发布 GitHub Release
+    needs: [verify, package, smoke]
+    # 只要求 verify 与 package 成功；平台冒烟仅作提示（见文件头设计约束 3）。
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/') && needs.verify.result == 'success' && needs.package.result == 'success' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dist
+      - name: 创建 Release 并上传附件
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          mapfile -t files < <(find dist -maxdepth 1 -type f | sort)
+          printf '附件：%s\n' "${files[@]}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag 已存在，改为覆盖上传附件"
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" \
+              --title "via54Askpass ${tag#v}" \
+              --generate-notes \
+              --verify-tag
+          fi
+      - name: 回读校验（下载远端附件并重算 SHA256）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          rm -rf verify && mkdir -p verify
+          gh release download "$tag" --dir verify --clobber
+          ls -l verify
+          python scripts/verify_release.py --dist verify
+      - name: Release 摘要
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view "$GITHUB_REF_NAME" --json tagName,url,isDraft,assets

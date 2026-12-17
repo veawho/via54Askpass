@@ -14,3 +14,7 @@ desktop.ini
 *.bak
 *.bak-*
 *.log
+out/
+
+# Build output (scripts/build_release.py, scripts/verify_release.py)
+dist/

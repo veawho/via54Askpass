@@ -33,7 +33,15 @@ try:
 except Exception:  # pragma: no cover - assets missing
     ASSETS = {}
 
-__all__ = ["run", "available", "tokens_for", "resolve_theme", "BRAND"]
+__all__ = [
+    "run",
+    "available",
+    "tokens_for",
+    "resolve_theme",
+    "resolve_language",
+    "SUPPORTED_LANGUAGES",
+    "BRAND",
+]
 
 
 BRAND = {
@@ -41,8 +49,10 @@ BRAND = {
     "product": "via54Askpass",
     "lab": "via54Lab",
     "tagline": "Scalable Automation Lab",
-    "version": "1.2.0",
+    "version": "1.2.1",
 }
+
+SUPPORTED_LANGUAGES = ("zh", "en")
 
 # ---------------------------------------------------------------------------
 # design tokens (mirrors via54Brand/tokens/via54lab-tokens.json)
@@ -166,6 +176,75 @@ def resolve_theme(preference: str = "auto") -> str:
         return "dark" if "dark" in (out.stdout or "").lower() else "light"
     except Exception:
         return "light"
+
+
+def _normalize_language(value) -> str:
+    """Map a loose language tag (``zh-CN``, ``en_US.UTF-8``) onto ``zh``/``en``."""
+    text = (value or "").strip().strip('"').lower()
+    if not text:
+        return ""
+    text = text.split(":")[0].split(".")[0].split("@")[0].replace("-", "_")
+    head = text.split("_")[0]
+    if head == "zh":
+        return "zh"
+    if head == "en":
+        return "en"
+    return ""
+
+
+def _windows_ui_language() -> str:
+    """Ask Windows for the user's UI language; ``""`` when unknown/not Windows."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+
+        lang = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+        if not lang:
+            return ""
+        primary = lang & 0xFF
+        if primary in (0x04, 0x02):  # LANG_CHINESE / LANG_CHINESE_SIMPLIFIED|TRADITIONAL
+            return "zh"
+        if primary == 0x09:          # LANG_ENGLISH
+            return "en"
+        return ""
+    except Exception:
+        return ""
+
+
+def resolve_language(preference: str = "auto") -> str:
+    """Resolve the effective UI language: ``zh`` or ``en``.
+
+    Priority (highest first):
+
+    1. explicit ``--lang zh|en`` from the caller
+    2. ``ASKPASS_LANG`` environment variable
+    3. ``LANG`` / ``LC_ALL`` / ``LANGUAGE`` locale variables
+    4. Windows ``GetUserDefaultUILanguage()``
+    5. English as the final fallback
+
+    ``auto`` (or any unknown value) means "consult the next source in line".
+    Callers are expected to pass the language of the ongoing conversation so
+    the popup matches whatever language the agent is talking to the human in.
+    """
+    chosen = _normalize_language(preference)
+    if chosen:
+        return chosen
+
+    chosen = _normalize_language(os.environ.get("ASKPASS_LANG"))
+    if chosen:
+        return chosen
+
+    for name in ("LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"):
+        chosen = _normalize_language(os.environ.get(name))
+        if chosen:
+            return chosen
+
+    chosen = _windows_ui_language()
+    if chosen:
+        return chosen
+
+    return "en"
 
 
 def tokens_for(theme: str) -> dict:
@@ -599,6 +678,7 @@ class PromptSurface:
         self.selftest = selftest
         self.theme_name = resolve_theme(getattr(cfg, "theme", "auto"))
         self.theme = tokens_for(self.theme_name)
+        self.lang_name = resolve_language(getattr(cfg, "lang", "auto"))
         self.value = None
         self.cancelled = True
         self.timedout = False
@@ -686,7 +766,7 @@ class PromptSurface:
         if requestor:
             tk.Label(
                 header,
-                text="来源 · " + requestor,
+                text=self._t("来源 · ", "from · ") + requestor,
                 bg=t["surface"],
                 fg=t["text_faint"],
                 font=(self.family, 9),
@@ -796,11 +876,13 @@ class PromptSurface:
         return self._t("安全输入", "SECURE INPUT")
 
     def _t(self, zh: str, en: str) -> str:
-        """Minimal bilingual pick: Chinese UI on Chinese locales, else English."""
-        lang = (os.environ.get("LANG") or os.environ.get("LC_ALL") or "").lower()
-        if lang.startswith("zh") or (sys.platform == "win32" and _win_is_chinese()):
-            return zh
-        return en
+        """Bilingual pick driven by the resolved UI language.
+
+        Resolution order lives in :func:`resolve_language`: explicit ``--lang``
+        from the caller, then ``ASKPASS_LANG``, then the POSIX locale
+        variables, then the Windows UI language, then English.
+        """
+        return zh if self.lang_name == "zh" else en
 
     def _hint_text(self) -> str:
         cfg = self.cfg
@@ -971,13 +1053,8 @@ class PromptSurface:
 
 
 def _win_is_chinese() -> bool:
-    try:
-        import ctypes
-
-        lang = ctypes.windll.kernel32.GetUserDefaultUILanguage()
-        return lang & 0xFF in (0x04, 0x02)  # zh-CN / zh-TW primary lang id (LANG_CHINESE == 0x04)
-    except Exception:
-        return False
+    """Kept for backwards compatibility: is the Windows UI language Chinese?"""
+    return _windows_ui_language() == "zh"
 
 
 def run(cfg, selftest=None) -> str:

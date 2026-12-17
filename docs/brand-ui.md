@@ -67,7 +67,25 @@
 - macOS：`defaults read -g AppleInterfaceStyle`
 - Linux：读 `gsettings org.gnome.desktop.interface color-scheme`，缺失则落 light
 
-`askpass.py check` 会输出实际生效值，例如 `brand ui : via54 Askpass 1.2.0 (dark, branded)`。
+`askpass.py check` 会输出实际生效值，例如 `brand ui : via54 Askpass 1.2.1 (dark, branded)`，
+`check --json` 同时给出 `theme.preference / theme.effective`。
+
+## 四之二、语言解析
+
+`resolve_language()` 只认 `zh / en`，`auto` 时按固定链条取第一个命中项：
+
+| 顺序 | 来源 | 说明 |
+|---|---|---|
+| 1 | `--lang zh\|en` | 调用方显式指定，最高优先级 |
+| 2 | `ASKPASS_LANG` | 环境变量，按 shell / 运行时生效 |
+| 3 | `LC_ALL` → `LC_MESSAGES` → `LANG` → `LANGUAGE` | POSIX 约定，首个非空且可识别者 |
+| 4 | `GetUserDefaultUILanguage()` | 仅 Windows |
+| 5 | `en` | 兜底，不会失败 |
+
+`zh-CN` / `zh_TW.UTF-8` / `en-US` 等按首段归一；`LANG=C`、`POSIX`、空串视为“无意见”继续下探，不当作英文。
+`PromptSurface._t()` 读该结果，界面文案（含 `来源 · ` 前缀）全部走 `_t()`，不存在硬编码中文。
+
+`check --json` 中 `language.preference` 是传入偏好，`language.effective` 是实际生效语言；`brand.lang` 与之同步。
 
 ## 五、平台妥协（重要）
 
@@ -87,13 +105,16 @@
 ## 七、验收清单
 
 ```bash
-python askpass.py check                     # 版本 / 后端 / 主题 / brand 状态
+python askpass.py check                     # 版本 / 后端 / 语言 / 主题 / brand 状态
 python askpass.py secret --title "GitHub" --prompt "粘贴 token"   # 人工点一遍
-python tools/shot.py --mode secret  --theme light --out out/1.png
-python tools/shot.py --mode secret  --theme dark  --out out/2.png
-python tools/shot.py --mode totp    --theme light --out out/3.png
-python tools/shot.py --mode confirm --theme light --out out/4.png
+python tools/shot.py --mode secret --theme light --lang zh --out out/1.png
+python tools/shot.py --mode secret --theme dark  --lang zh --out out/2.png
+python tools/shot.py --mode secret --theme light --lang en --out out/3.png
+python tools/shot.py --mode secret --theme dark  --lang en --out out/4.png
+python tools/shot.py --mode totp    --theme light --lang zh --out out/5.png
+python tools/shot.py --mode confirm --theme dark  --lang en --out out/6.png   # 验证 `来源 · ` 前缀已英文化
 $env:ASKPASS_THEME="light"; python tests/smoke.py   # 12 项契约回归
 ```
 
-`docs/screenshots/` 下四张图为当前基线，改动 UI 后应重新生成并逐张确认：无乱码、无截断、无重叠、Logo 完整。
+`docs/screenshots/` 为当前基线：`ui-secret-{zh,en}-{light,dark}.png` 四张覆盖语言 × 主题矩阵，
+`ui-totp-light.png`、`ui-confirm-light.png` 覆盖其余模式。改动 UI 后应重新生成并逐张确认：无乱码、无截断、无重叠、Logo 完整。

@@ -1,0 +1,111 @@
+name: ci
+
+# 日常 CI：push 与 PR 都跑"与 release 相同的校验"，但不打包发布、不碰远端 Release。
+#
+# 设计约束（2026-12）：
+#   1. 校验命令与 release.yml 完全一致（check_version / compileall / tests/smoke.py），
+#      保证"CI 绿 = 具备发布条件"，不在两处维护两份规则。
+#   2. 解释器矩阵覆盖 3.8 / 3.11 / 3.13：3.8 是 README 声明的最低版本，3.13 用于
+#      提前暴露未来版本上的语法/标准库兼容问题。
+#   3. Windows 运行器为 cp1252，全局注入 PYTHONUTF8 / PYTHONIOENCODING 防止中文输出炸掉。
+#   4. release-script 演练：在 windows-latest 上跑 scripts/release.ps1 默认 dry-run，
+#      确认本地发布脚本在干净环境里也能全链路通过（该模式不推送、不建 Release）。
+#   5. 产物仅作为 workflow artifact 保留 7 天，不发 Release。
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  checks:
+    name: 校验（${{ matrix.label }}）
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.8"
+            label: py38
+          - python: "3.11"
+            label: py311
+          - python: "3.13"
+            label: py313
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: 版本一致性（askpass.py / askpass_brand.py / README.md）
+        run: python scripts/check_version.py
+      - name: 语法检查（py_compile）
+        run: |
+          set -euo pipefail
+          python -m compileall -q \
+            askpass.py askpass_brand.py askpass_brand_assets.py \
+            examples tests tools scripts
+      - name: 冒烟测试（无 GUI 环境自动跳过 tk 相关项）
+        run: python tests/smoke.py
+
+  platform-smoke:
+    name: 跨平台冒烟（${{ matrix.label }}）
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            label: linux
+          - os: windows-latest
+            label: windows
+          - os: macos-latest
+            label: macos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 冒烟测试（无 GUI 环境自动跳过 tk 相关项）
+        run: python tests/smoke.py
+
+  package:
+    name: 打包与产物自检
+    needs: checks
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 打包（源码 zip + 单文件 zipapp + SHA256SUMS.txt）
+        run: python scripts/build_release.py --clean
+      - name: 产物自检（清单 / SHA256 / zip 成员 / zipapp 实际可运行）
+        run: python scripts/verify_release.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-ci-${{ github.run_id }}
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+  release-script:
+    name: 发布脚本演练（release.ps1 dry-run）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 演练本地发布脚本（不推送、不建 Release）
+        shell: pwsh
+        run: ./scripts/release.ps1

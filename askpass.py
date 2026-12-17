@@ -34,7 +34,7 @@ try:
 except Exception:  # branded surface is optional
     askpass_brand = None
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 EXIT_OK = 0
 EXIT_CANCEL = 1
@@ -78,10 +78,31 @@ class PromptConfig:
     backend: str = "auto"
     as_json: bool = False
     theme: str = "auto"
+    lang: str = "auto"            # auto | zh | en
     ui: str = "brand"
     requestor: str = ""
     command: str = ""
     extra: dict = field(default_factory=dict)
+
+
+def resolve_language(preference: str = "auto") -> str:
+    """Effective UI language (``zh`` / ``en``) for this process.
+
+    Delegates to the brand module so the dialog, the CLI and ``check`` all
+    agree on a single answer. Resolution order: explicit ``--lang`` >
+    ``ASKPASS_LANG`` > ``LANG`` / ``LC_ALL`` / ``LANGUAGE`` >
+    Windows ``GetUserDefaultUILanguage()`` > English.
+    """
+    if askpass_brand is not None and hasattr(askpass_brand, "resolve_language"):
+        return askpass_brand.resolve_language(preference)
+    return "zh" if (preference or "").lower().startswith("zh") else "en"
+
+
+def default_protocol_title() -> str:
+    """Localised default title for askpass-protocol invocations."""
+    if resolve_language(os.environ.get("ASKPASS_LANG", "auto")) == "zh":
+        return "SSH 凭据请求"
+    return "SSH credentials requested"
 
 
 # --------------------------------------------------------------------------
@@ -667,6 +688,11 @@ def _usage(cfg: PromptConfig, message: str) -> int:
 
 
 def cmd_check(cfg: PromptConfig) -> int:
+    lang_pref = getattr(cfg, "lang", "auto") or "auto"
+    lang_effective = resolve_language(lang_pref)
+    theme_pref = getattr(cfg, "theme", "auto") or "auto"
+    theme_effective = (askpass_brand.resolve_theme(theme_pref)
+                       if askpass_brand is not None else theme_pref)
     info = {
         "tool": "via54Askpass",
         "version": __version__,
@@ -676,14 +702,22 @@ def cmd_check(cfg: PromptConfig) -> int:
         "executable": sys.executable,
         "gui_session": has_gui_session(),
         "tty": has_tty(),
+        "language": {
+            "preference": lang_pref,
+            "effective": lang_effective,
+        },
+        "theme": {
+            "preference": theme_pref,
+            "effective": theme_effective,
+        },
         "brand": {
             "design_system": "via54Lab BIS/CIS v5.0 EI/EIS micro popup",
             "module": askpass_brand is not None,
             "assets": bool(askpass_brand is not None and askpass_brand.available()),
             "name": getattr(askpass_brand, "BRAND", {}).get("name", "via54 Askpass"),
             "version": getattr(askpass_brand, "BRAND", {}).get("version", ""),
-            "theme": (askpass_brand.resolve_theme(getattr(cfg, "theme", "auto"))
-                      if askpass_brand is not None else getattr(cfg, "theme", "auto")),
+            "theme": theme_effective,
+            "lang": lang_effective,
             "ui": getattr(cfg, "ui", "brand"),
             "branded_surface": brand_surface_ready(),
         },
@@ -710,6 +744,12 @@ def cmd_check(cfg: PromptConfig) -> int:
         sys.stdout.write(f"python     : {info['python']}\n")
         sys.stdout.write(f"gui session: {info['gui_session']}\n")
         sys.stdout.write(f"tty        : {info['tty']}\n")
+        sys.stdout.write(
+            "language   : %s (pref %s)\n" % (info["language"]["effective"], info["language"]["preference"])
+        )
+        sys.stdout.write(
+            "theme      : %s (pref %s)\n" % (info["theme"]["effective"], info["theme"]["preference"])
+        )
         brand = info["brand"]
         sys.stdout.write(
             "brand ui   : %s %s (%s, %s)\n"
@@ -758,6 +798,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="who is asking (agent name / script), shown in the dialog header")
         p.add_argument("--theme", default="auto", choices=["auto", "light", "dark"],
                        help="branded surface theme; auto follows the desktop")
+        p.add_argument("--lang", default="auto", choices=["auto", "zh", "en"],
+                       help="UI language; pass the language of the ongoing conversation "
+                            "(auto = ASKPASS_LANG > LANG/LC_ALL > OS UI language > English)")
         p.add_argument("--ui", default="brand", choices=["brand", "classic"],
                        help="brand = via54Lab branded surface, classic = plain Tk dialog")
 
@@ -782,6 +825,7 @@ def build_parser() -> argparse.ArgumentParser:
     check = sub.add_parser("check", help="report environment readiness")
     check.add_argument("--json", dest="as_json", action="store_true")
     check.add_argument("--theme", default="auto", choices=["auto", "light", "dark"])
+    check.add_argument("--lang", default="auto", choices=["auto", "zh", "en"])
     check.add_argument("--ui", default="brand", choices=["brand", "classic"])
 
     backends = sub.add_parser("backends", help="list candidate backends")
@@ -815,11 +859,12 @@ def askpass_protocol_config(raw):
     """
     return PromptConfig(
         mode="secret",
-        title=os.environ.get("ASKPASS_TITLE", "SSH 凭据请求"),
+        title=os.environ.get("ASKPASS_TITLE", default_protocol_title()),
         prompt=raw,
         timeout=DEFAULT_TIMEOUT,
         requestor=os.environ.get("ASKPASS_SOURCE", "").strip(),
         theme=os.environ.get("ASKPASS_THEME", "auto"),
+        lang=os.environ.get("ASKPASS_LANG", "auto"),
         ui=os.environ.get("ASKPASS_UI", "brand"),
     )
 
@@ -840,9 +885,11 @@ def main(argv=None) -> int:
 
     if args.command == "check":
         return cmd_check(PromptConfig(as_json=getattr(args, "as_json", False), theme=getattr(args, "theme", "auto"),
+                                  lang=getattr(args, "lang", "auto"),
                                   ui=getattr(args, "ui", "brand")))
     if args.command == "backends":
         return cmd_backends(PromptConfig(as_json=getattr(args, "as_json", False), theme=getattr(args, "theme", "auto"),
+                                     lang=getattr(args, "lang", "auto"),
                                      ui=getattr(args, "ui", "brand")))
     if not args.command:
         parser.print_help(sys.stderr)
@@ -856,6 +903,7 @@ def main(argv=None) -> int:
         backend=args.backend,
         as_json=args.as_json,
         theme=getattr(args, "theme", "auto"),
+        lang=getattr(args, "lang", "auto"),
         ui=getattr(args, "ui", "brand"),
         requestor=getattr(args, "source", "") or "",
         command=getattr(args, "command_text", "") or "",

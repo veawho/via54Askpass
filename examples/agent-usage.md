@@ -14,10 +14,18 @@ recovery code, or a passphrase for an encrypted file.
 **Call it like this**
 
 ```
-askpass secret --title "<service name>" --prompt "<what to type>" [--note "<why>"]
-askpass totp   --title "<service name>"
-askpass confirm --title "<action>" --prompt "<yes/no question>"
+askpass secret --title "<service name>" --prompt "<what to type>" [--note "<why>"] [--lang <zh|en>]
+askpass totp   --title "<service name>" [--lang <zh|en>]
+askpass confirm --title "<action>" --prompt "<yes/no question>" [--lang <zh|en>]
 ```
+
+**Always pass `--lang` in the language you are talking to the human in.** The
+dialog is read by the human, so it should match the conversation, not the
+machine's locale. If you are writing Chinese, pass `--lang zh`; if English,
+`--lang en`. Also write `--title`, `--prompt` and `--note` in that same language —
+those strings are shown verbatim. Omit `--lang` only when you have no opinion, in
+which case `ASKPASS_LANG`, then `LANG`/`LC_ALL`, then the OS UI language decides,
+and English is the final fallback.
 
 Read the answer from **stdout** (a single line, strip the trailing newline).
 Never parse stderr for the value — that is where the human-readable hints live.

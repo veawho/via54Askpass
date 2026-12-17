@@ -25,7 +25,7 @@ shell history or the process argument list.
      ▼
   stdout: ghp_xxxxxxxx   (one line, nothing else)
 ```
-Windows · macOS · Linux. Python 3.8+. Standard library only. Single file.
+Windows · macOS · Linux. Python 3.8+. Standard library only. Single file. Current version **1.2.1**.
 
 ---
 
@@ -95,6 +95,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\bin\askpass.py" -Target 
 | `--backend` | `auto` | `tk` `osascript` `zenity` `kdialog` `tty` |
 | `--source` | empty | who is asking (agent or script name), shown in the dialog header |
 | `--theme` | `auto` | `auto` `light` `dark`, the branded surface theme |
+| `--lang` | `auto` | `auto` `zh` `en`, the UI language, see [Language](#language) |
 | `--ui` | `brand` | `brand` (via54Lab surface) or `classic` (plain native widgets) |
 
 ### `secret` options
@@ -182,17 +183,72 @@ snippet you can paste into an agent's system prompt.
 
 ---
 
+## Language
+
+The dialog speaks the language of the **conversation the human is already having**,
+not the language of the operating system. An agent should pass the language it is
+talking to the human in:
+
+```bash
+# the agent is chatting in Chinese
+askpass secret --title "GitHub 令牌" --prompt "粘贴 token" --lang zh
+
+# the agent is chatting in English
+askpass secret --title "GitHub token" --prompt "Paste the token" --lang en
+
+# no opinion: let the environment decide
+askpass secret --title "GitHub token" --prompt "Paste the token"
+```
+
+`auto` is the default, and resolution is a single fixed chain — the first hit wins:
+
+| # | Source | Example | Notes |
+|---|---|---|---|
+| 1 | `--lang zh\|en` | `--lang en` | explicit, always wins |
+| 2 | `ASKPASS_LANG` env var | `export ASKPASS_LANG=zh` | per shell / per agent runtime |
+| 3 | `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` | `zh_CN.UTF-8` | POSIX convention, first non-empty |
+| 4 | OS UI language | `GetUserDefaultUILanguage()` | Windows only |
+| 5 | English | — | final fallback, never fails |
+
+Locale strings are normalised by their leading tag: `zh-CN`, `zh_TW.UTF-8`, `zh-Hant` → `zh`;
+`en-US`, `en_GB.UTF-8@euro` → `en`. Anything unrecognised or empty falls through to the
+next source, and `LANG=C` / `POSIX` counts as "no opinion" rather than as English.
+
+Ask what is actually in effect instead of guessing:
+
+```bash
+askpass check --json --lang en
+# "language": {"preference": "en", "effective": "en"}
+# "theme":    {"preference": "auto", "effective": "dark"}
+```
+
+Both the preference and the resolved value are reported, so an agent can verify that
+what it passed is what the human will see. `--lang` and `ASKPASS_LANG` govern the
+dialog copy only — titles, prompts and notes you pass in are used verbatim.
+
+---
+
 ## Branded UI (via54Lab)
 
 The default surface follows the via54Lab BIS/CIS v5.0 tokens rather than looking like a raw toolkit dialog: Deep Navy scrim, `#0866FF` primary, the 8 pt spacing grid (4/8/12/16/24/32/48), a 44 px header carrying the Tier 2 navbar lockup, a status pill, an optional countdown rail, and a 12/14/16 px type scale held at AA or better. Secret and TOTP dialogs use the 520 px micro-dialog width, confirm dialogs the 390 px one.
 
+The same dialog, four ways (`secret` mode):
+
+| Language | Light | Dark |
+|---|---|---|
+| Chinese (`--lang zh`) | ![](docs/screenshots/ui-secret-zh-light.png) | ![](docs/screenshots/ui-secret-zh-dark.png) |
+| English (`--lang en`) | ![](docs/screenshots/ui-secret-en-light.png) | ![](docs/screenshots/ui-secret-en-dark.png) |
+
+Other modes, Chinese surface:
+
 | State | Light | Dark |
 |---|---|---|
-| secret | ![](docs/screenshots/ui-secret-light.png) | ![](docs/screenshots/ui-secret-dark.png) |
 | TOTP | ![](docs/screenshots/ui-totp-light.png) | — |
 | confirm | ![](docs/screenshots/ui-confirm-light.png) | — |
 
 - `--theme auto` follows the OS: Windows apps setting, macOS appearance, GNOME `color-scheme`.
+- `--lang auto` follows the chain in [Language](#language); language and theme are
+  independent, so all four combinations are valid.
 - `--ui classic` falls back to plain native widgets for hosts that must stay unstyled.
 - The lockup and mark are embedded as base64 in `askpass_brand_assets.py`; no Pillow or Cairo is needed at runtime.
 - Brand assets are © via54Lab / Devin Wei and are not covered by the MIT license that covers the code.
@@ -324,6 +380,74 @@ Set `ASKPASS_SELFTEST_VALUE` and the `tk` backend fills and submits itself after
 ```bash
 ASKPASS_SELFTEST_VALUE=hunter2 askpass secret --title test --prompt test
 # →hunter2   (exit 0)
+```
+
+---
+
+## Releasing
+
+The version number lives in three places and they must agree, or the release
+fails before anything is published:
+
+| Source | What it drives |
+|---|---|
+| `askpass.py` → `__version__` | `--version`, `check --json` |
+| `askpass_brand.py` → `BRAND["version"]` | version string on the branded surface |
+| `README.md` → the `Current version` line near the top | this document |
+
+### Scripts
+
+Everything the pipeline does is a script in this repo, so the same commands run
+locally and in CI — there is no second implementation inside the workflow.
+
+| Script | Purpose |
+|---|---|
+| `scripts/check_version.py` | Parses the three sources, compares them (and a tag, with `--tag v1.2.1`). `--print-version` prints the bare version for shell use, `--json` for machines. |
+| `scripts/build_release.py` | Builds `dist/via54Askpass-<ver>.zip` (source tree, ready to run) and `dist/via54askpass-<ver>.pyz` (single-file zipapp), then writes `SHA256SUMS.txt`. `--clean` wipes `dist/` first. |
+| `scripts/verify_release.py` | Checks the artifacts for real: manifest coverage, recomputed SHA-256, zip member lists, extraction of the source zip followed by actually running `askpass.py --version` from it, and execution of the zipapp (`--version` and `check --json`). No GUI needed — exit `3` is accepted, same rule as the smoke test. |
+| `scripts/release.ps1` | Local gh-CLI release driver. **Dry run by default**: version check → dirty-tree check → `compileall` → `tests/smoke.py` → build → verify → gh auth → tag/remote resolution → prints the exact `git tag` / `git push` / `gh release create` plan. Add `-Push` to actually tag, push, publish, and then download the published assets back and re-verify them. |
+
+Artifacts are pure Python: no third-party runtime dependency, so one build serves
+Windows, macOS and Linux. `via54askpass-<ver>.pyz` needs only Python 3.8+;
+`chmod +x` makes it executable on Linux/macOS.
+
+### Local release
+
+```bash
+# 1. bump the version in all three places, commit
+# 2. rehearse the whole chain (nothing is tagged or pushed)
+pwsh scripts/release.ps1
+
+# 3. publish for real
+pwsh scripts/release.ps1 -Push
+```
+
+Dry run on this machine, version 1.2.1: `check_version` → 1.2.1 in all three
+sources, `tests/smoke.py` → `12/12 passed`, `build_release.py` →
+`via54Askpass-1.2.1.zip` (296.1 KiB) + `via54askpass-1.2.1.pyz` (60.3 KiB) +
+`SHA256SUMS.txt`, `verify_release.py` → `27/27 passed`. Nothing was tagged or
+pushed.
+
+### Workflows
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| `.github/workflows/ci.yml` | every `push`, every PR, manual | Same checks as the release path: version consistency, `compileall`, `tests/smoke.py` on Python 3.8 / 3.11 / 3.13, cross-platform smoke on Linux/Windows/macOS, packaging + artifact verification (kept 7 days), and a `release.ps1` dry-run rehearsal on `windows-latest`. |
+| `.github/workflows/release.yml` | tag `v*`, manual | `verify` (tag vs the three sources) → `smoke` matrix → `package` (artifacts + `SHA256SUMS.txt`) → `publish`: `gh release create --verify-tag` with all three assets, `--generate-notes`; if the Release already exists it switches to `gh release upload --clobber`, so a re-run is safe. |
+
+Platform smoke jobs are advisory (`continue-on-error`): the artifacts contain no
+platform binaries, so a failing runner fragment does not block a release, but it
+stays visible in the checks list. `publish` only requires `verify` and `package`.
+
+The published assets are downloaded again at the end of `publish` and re-checked
+with `scripts/verify_release.py --dist <download-dir>`, so "uploaded but broken"
+cannot pass.
+
+To release from CI, push a tag that matches the version:
+
+```bash
+git tag -a v1.2.1 -m "via54Askpass 1.2.1"
+git push github v1.2.1
 ```
 
 ---
