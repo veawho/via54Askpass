@@ -6,7 +6,7 @@
 
 GitHub 上**没有**与本项目完全对位的项目。现存工具基本活在两个旧世界里：SSH 的 `SSH_ASKPASS` 单点适配，或某个操作系统的原生输入框补丁。交集之外的空白正是本项目的位置：
 
-| 维度 | 现状（同类项目） | askpass-agent |
+| 维度 | 现状（同类项目） | via54Askpass |
 |---|---|---|
 | 进程契约 | 各自为政：有的只认 `SSH_ASKPASS`，有的只做 GUI helper，有的要求走本地 HTTP 服务 | 统一：`stdout` 单行取值 + 固定退出码 0/1/2/3/4/5 |
 | 输入模式 | 单一（多数只有 secret；少数只做 allow/deny 确认） | 三种：`secret` / `totp` / `confirm` |

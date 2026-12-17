@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, r"D:\agent\ai\projects\askpass-agent")
+sys.path.insert(0, r"D:\agent\ai\projects\via54Askpass")
 
 from askpass import PromptConfig  # noqa: E402
 import askpass_brand  # noqa: E402

@@ -1,4 +1,4 @@
-﻿# askpass-agent
+﻿# via54Askpass
 
 **A cross-platform secure prompt for AI agents.** When an agent needs a password,
 an API key, a TOTP code or a passphrase, it opens a native dialog on the human's
@@ -34,7 +34,7 @@ Windows · macOS · Linux. Python 3.8+. Standard library only. Single file.
 Agents are bad at secrets. Pasting a password into a chat window writes it into
 transcripts, model context, telemetry and log files. Passing it as a CLI argument
 publishes it in `ps` output. Reading it from `stdin` steals the pipe the agent is
-already using. `askpass-agent` solves exactly this one problem and nothing else:
+already using. `via54Askpass` solves exactly this one problem and nothing else:
 
 | Property | How |
 |---|---|
@@ -56,7 +56,7 @@ does one thing, never surprises the caller and reports failure unambiguously.
 No dependencies. Copy the file, or:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/veawho/askpass-agent/main/askpass.py
+curl -fsSLO https://raw.githubusercontent.com/veawho/via54Askpass/main/askpass.py
 chmod +x askpass.py          # macOS / Linux
 python3 askpass.py check     # verify the environment
 ```
@@ -87,7 +87,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\bin\askpass.py" -Target 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--title` | `askpass-agent` | dialog title, name the service here |
+| `--title` | `via54Askpass` | dialog title, name the service here |
 | `--prompt` | `Enter value` | what the human should type |
 | `--note` | empty | extra context above the prompt |
 | `--timeout` | `120` | seconds, `0` waits forever |
@@ -297,7 +297,7 @@ Surveyed on 2026-12-17 with `gh search repos` and `gh api`; star counts are as r
 | [patdx/sido-askpass](https://github.com/patdx/sido-askpass) | 1 | Go | SUDO_ASKPASS shim for tmux and headless agents | one mode, no cross-platform GUI |
 | [svanichkin/Secrets-service](https://github.com/svanichkin/Secrets-service) | 1 | Go | local service for GUI password and permission requests | daemon + client, not an in-process helper |
 | [moltenkaizen/sudo-for-ai-agents](https://github.com/moltenkaizen/sudo-for-ai-agents) | 0 | Shell | macOS GUI sudo helper for coding agents | macOS only, sudo only |
-| askpass-agent | — | Python | secret, TOTP and confirm on Windows, macOS and Linux, branded surface | — |
+| via54Askpass | — | Python | secret, TOTP and confirm on Windows, macOS and Linux, branded surface | — |
 
 Nobody in that list combines the four things this tool is built around:
 

@@ -1,6 +1,6 @@
 ﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""askpass-agent - a cross-platform secure prompt for AI agents.
+"""via54Askpass - a cross-platform secure prompt for AI agents.
 
 Give an agent a way to ask a human for a secret (password, API key, TOTP code,
 passphrase) without that secret ever landing in the conversation, logs, shell
@@ -66,7 +66,7 @@ class BackendUnavailable(Exception):
 @dataclass
 class PromptConfig:
     mode: str = "secret"          # secret | totp | confirm
-    title: str = "askpass-agent"
+    title: str = "via54Askpass"
     prompt: str = "Enter value"
     note: str = ""
     timeout: int = DEFAULT_TIMEOUT
@@ -223,7 +223,7 @@ def _backend_tk_classic(cfg: PromptConfig) -> str:
     except Exception as exc:                      # no display / no desktop
         raise BackendUnavailable(str(exc))
 
-    root.title(cfg.title or "askpass-agent")
+    root.title(cfg.title or "via54Askpass")
     root.resizable(False, False)
     ui_font = ("Segoe UI", 10)
     system = os_name()
@@ -347,7 +347,7 @@ def backend_osascript(cfg: PromptConfig) -> str:
     if not exe:
         raise BackendUnavailable("osascript not found")
 
-    title = _osa_quote(cfg.title or "askpass-agent")
+    title = _osa_quote(cfg.title or "via54Askpass")
     body = _osa_quote((cfg.note + "\n\n" if cfg.note else "") + (cfg.prompt or "Enter value"))
 
     if cfg.mode == "confirm":
@@ -668,7 +668,7 @@ def _usage(cfg: PromptConfig, message: str) -> int:
 
 def cmd_check(cfg: PromptConfig) -> int:
     info = {
-        "tool": "askpass-agent",
+        "tool": "via54Askpass",
         "version": __version__,
         "platform": platform.system(),
         "platform_release": platform.release(),
@@ -705,7 +705,7 @@ def cmd_check(cfg: PromptConfig) -> int:
     if cfg.as_json:
         sys.stdout.write(json.dumps(info, ensure_ascii=False, indent=2) + "\n")
     else:
-        sys.stdout.write(f"askpass-agent {__version__}\n")
+        sys.stdout.write(f"via54Askpass {__version__}\n")
         sys.stdout.write(f"platform   : {info['platform']} {info['platform_release']}\n")
         sys.stdout.write(f"python     : {info['python']}\n")
         sys.stdout.write(f"gui session: {info['gui_session']}\n")
@@ -741,11 +741,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="askpass",
         description="Cross-platform secure prompt for AI agents. The value goes to stdout, everything else to stderr.",
     )
-    parser.add_argument("--version", action="version", version=f"askpass-agent {__version__}")
+    parser.add_argument("--version", action="version", version=f"via54Askpass {__version__}")
     sub = parser.add_subparsers(dest="command")
 
     def add_common(p):
-        p.add_argument("--title", default="askpass-agent", help="dialog title")
+        p.add_argument("--title", default="via54Askpass", help="dialog title")
         p.add_argument("--prompt", default="Enter value", help="what the human should type")
         p.add_argument("--note", default="", help="extra context shown above the prompt")
         p.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT,

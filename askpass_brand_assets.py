@@ -1,4 +1,4 @@
-"""via54Lab brand assets for askpass-agent (auto-generated, do not edit).
+"""via54Lab brand assets for via54Askpass (auto-generated, do not edit).
 
 Official via54Lab v5.0 logo assets, composited onto the dialog surface
 colours and embedded as base64 PNG so the tool stays single-tree and

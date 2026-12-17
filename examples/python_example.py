@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal, dependency-free caller for askpass-agent.
+"""Minimal, dependency-free caller for via54Askpass.
 
 Run: python examples/python_example.py
 """

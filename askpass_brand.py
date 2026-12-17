@@ -1,4 +1,4 @@
-﻿"""via54Lab branded prompt surface for askpass-agent.
+﻿"""via54Lab branded prompt surface for via54Askpass.
 
 Implements the via54Lab v5.0 ``EI/EIS`` micro-popup skeleton:
 
@@ -38,7 +38,7 @@ __all__ = ["run", "available", "tokens_for", "resolve_theme", "BRAND"]
 
 BRAND = {
     "name": "via54 Askpass",
-    "product": "askpass-agent",
+    "product": "via54Askpass",
     "lab": "via54Lab",
     "tagline": "Scalable Automation Lab",
     "version": "1.2.0",
