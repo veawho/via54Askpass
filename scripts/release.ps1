@@ -209,15 +209,28 @@ if (-not $gh) {
     throw "gh CLI not found; install it from https://cli.github.com/"
 }
 Invoke-Native -Exe $gh.Source -Arguments @('--version')
-Invoke-Native -Exe $gh.Source -Arguments @('auth', 'status')
+# Dry runs (and CI rehearsals) do not need credentials; a real -Push does.
+& $gh.Source 'auth' 'status' 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    if ($Push) {
+        throw "gh CLI is not authenticated; run 'gh auth login' (or set GH_TOKEN) first"
+    }
+    Write-Warning "gh CLI is not authenticated - dry run continues, but -Push would refuse to publish"
+} else {
+    Write-Info "gh CLI authenticated"
+}
 
 Write-Step "Check tag is not taken yet"
 $existingTag = @(& git tag --list $Tag)
 if ($LASTEXITCODE -ne 0) { throw "git tag --list failed" }
 if ($existingTag.Count -gt 0) {
-    throw "tag '$Tag' already exists locally; bump the version or delete the tag first"
+    if ($Push) {
+        throw "tag '$Tag' already exists locally; bump the version or delete the tag first"
+    }
+    Write-Warning "tag '$Tag' already exists locally - a real -Push would refuse until the version is bumped"
+} else {
+    Write-Info "tag '$Tag' is free"
 }
-Write-Info "tag '$Tag' is free"
 
 Write-Step "Resolve push remote"
 $remotes = @(& git remote)
