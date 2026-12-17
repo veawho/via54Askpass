@@ -81,9 +81,8 @@ jobs:
           - os: windows-latest
             python: "3.11"
             label: windows-py311
-          - os: macos-latest
-            python: "3.11"
-            label: macos-py311
+          # macOS 托管运行器排队不可控，tag 发布时不再等待它；
+          # 由 ci.yml 在 pull_request / 手动触发时覆盖 macOS 冒烟。
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

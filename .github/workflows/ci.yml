@@ -59,6 +59,9 @@ jobs:
 
   platform-smoke:
     name: 跨平台冒烟（${{ matrix.label }}）
+    # macOS 托管运行器空闲时抢不到（"not acquired by Runner"），
+    # 日常 push 跳过，改由 pull_request / 手动触发覆盖，避免整条 CI 被取消拖红。
+    if: ${{ matrix.os != 'macos-latest' || github.event_name != 'push' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
