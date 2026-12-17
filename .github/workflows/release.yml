@@ -85,8 +85,6 @@ jobs:
             python: "3.11"
             label: macos-py311
     runs-on: ${{ matrix.os }}
-    # macOS 运行器长期排队会被 GitHub 取消，只作提示，不拖红发布运行。
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
