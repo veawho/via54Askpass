@@ -2,7 +2,8 @@ name: release
 
 # 单平台发布流水线（via54Askpass 是纯标准库单文件工具，产物三平台通用，不需要 PyInstaller）：
 #   * verify   版本一致性（tag vs askpass.py / askpass_brand.py / README）+ py_compile 语法检查
-#   * smoke    三平台（ubuntu / windows / macos）× 多解释器冒烟矩阵
+#   * smoke    两平台（ubuntu / windows）× 多解释器冒烟矩阵；macOS 托管运行器排队不可控，
+#              不进发布链路，由 ci.yml 在 pull_request / 手动触发时覆盖
 #   * package  打包 via54Askpass-<ver>.zip + via54askpass-<ver>.pyz + SHA256SUMS.txt
 #   * publish  创建 GitHub Release，上传附件，再下载回来重算 SHA256 做回读校验
 #
