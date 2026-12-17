@@ -117,8 +117,8 @@ jobs:
 
   publish:
     name: 发布 GitHub Release
-    needs: [verify, package, smoke]
-    # 只要求 verify 与 package 成功；平台冒烟仅作提示（见文件头设计约束 3）。
+    needs: [verify, package]
+    # 只要求 verify 与 package 成功；平台冒烟仅在日志中提示，不阻塞发布（见文件头设计约束 3）。
     if: ${{ always() && startsWith(github.ref, 'refs/tags/') && needs.verify.result == 'success' && needs.package.result == 'success' }}
     runs-on: ubuntu-22.04
     steps:
