@@ -60,8 +60,6 @@ jobs:
   platform-smoke:
     name: 跨平台冒烟（${{ matrix.label }}）
     runs-on: ${{ matrix.os }}
-    # macOS 运行器长期排队会被 GitHub 取消，只作提示，不拖红整条 CI。
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
