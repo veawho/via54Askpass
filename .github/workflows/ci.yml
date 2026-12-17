@@ -59,9 +59,6 @@ jobs:
 
   platform-smoke:
     name: 跨平台冒烟（${{ matrix.label }}）
-    # macOS 托管运行器空闲时抢不到（"not acquired by Runner"），
-    # 日常 push 跳过，改由 pull_request / 手动触发覆盖，避免整条 CI 被取消拖红。
-    if: ${{ matrix.os != 'macos-latest' || github.event_name != 'push' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -71,8 +68,20 @@ jobs:
             label: linux
           - os: windows-latest
             label: windows
-          - os: macos-latest
-            label: macos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 冒烟测试（无 GUI 环境自动跳过 tk 相关项）
+        run: python tests/smoke.py
+
+  macos-smoke:
+    name: 跨平台冒烟（macos）
+    # macOS 托管运行器在 push 高峰期常抢不到（"not acquired by Runner of type hosted"）
+    # 而整条 CI 被判 cancelled，故只在 PR / 手动触发时验证，不占用日常 push 的排队。
+    if: ${{ github.event_name != 'push' }}
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
