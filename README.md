@@ -3,10 +3,10 @@
   <img src="./assets/via54-icon-128.png?v=62" alt="via54Askpass" width="64" height="64" />
   <br/>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/via54lab-lockup-horizontal-dark.svg?v=70" />
-    <img src="./assets/via54lab-lockup-horizontal.svg?v=70" alt="via54Lab" height="28" />
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/via54lab-mark-dark.svg?v=71" />
+    <img src="./assets/via54lab-mark.svg?v=71" alt="54" height="36" />
   </picture>
-  <p><strong>via54Askpass</strong> · <a href="https://via54.net/index/">via54Lab · Scalable Automation Lab</a></p>
+  <p><strong>via54Askpass</strong></p>
 </div>
 <!-- via54Lab-brand-header:end -->
 
@@ -525,3 +525,15 @@ askpass check --json
 3. 它只做传递，不做存储与加密。需要持久化请配合 age / sops / Keychain / Credential Manager / Vault 等真正的凭据库使用。
 
 **与同类项目的差异**：GitHub 上现有的 askpass 工具多数只解决单点问题（macOS 确认框、Windows 不回显输入、R 语言入口、sudo 审批循环）。本项目同时做到：统一进程契约、secret/TOTP/confirm 三种模式、三平台覆盖、统一品牌视觉。详见 [docs/competitors.md](docs/competitors.md)。
+
+<!-- via54Lab-brand-footer:start -->
+<br/>
+---
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/via54lab-lockup-horizontal-dark.svg?v=71" />
+    <img src="./assets/via54lab-lockup-horizontal.svg?v=71" alt="via54Lab · Scalable Automation Lab" height="30" />
+  </picture>
+  <p><sub><a href="https://via54.net/index/">via54Lab · Scalable Automation Lab</a> · Brand Protocol v7.1 (D4)</sub></p>
+</div>
+<!-- via54Lab-brand-footer:end -->
