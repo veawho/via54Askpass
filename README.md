@@ -37,7 +37,7 @@ shell history or the process argument list.
      ▼
   stdout: ghp_xxxxxxxx   (one line, nothing else)
 ```
-Windows · macOS · Linux. Python 3.8+. Standard library only. Single file. Current version **1.2.1**.
+Windows · macOS · Linux. Python 3.8+. Standard library only. Single file. Current version **1.3.0**.
 
 ---
 

@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ try:
 except Exception:  # branded surface is optional
     askpass_brand = None
 
-__version__ = "1.2.1"
+__version__ = "1.3.0"
 
 EXIT_OK = 0
 EXIT_CANCEL = 1
@@ -45,6 +46,18 @@ EXIT_INVALID = 5
 
 DEFAULT_TIMEOUT = 120
 SELFTEST_ENV = "ASKPASS_SELFTEST_VALUE"
+SELFTEST_ACTION_ENV = "ASKPASS_SELFTEST_ACTION"
+
+
+def _configure_stdio() -> None:
+    """Force UTF-8 text decoding/encoding on stderr/stdout without altering binary buffer writes."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if reconf is not None:
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except (AttributeError, OSError, ValueError):
+                pass
 
 
 class PromptCancelled(Exception):
@@ -75,6 +88,7 @@ class PromptConfig:
     charset: str = "any"          # any | digits | alnum
     allow_empty: bool = False
     mask: bool = True
+    no_newline: bool = False
     backend: str = "auto"
     as_json: bool = False
     theme: str = "auto"
@@ -156,8 +170,32 @@ def has_gui_session() -> bool:
 def has_tty() -> bool:
     try:
         if os_name() == "windows":
-            with open("CONIN$", "r"):
-                return True
+            import ctypes
+            from ctypes import wintypes
+
+            GENERIC_READ = 0x80000000
+            FILE_SHARE_READ = 0x00000001
+            FILE_SHARE_WRITE = 0x00000002
+            OPEN_EXISTING = 3
+            INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+            k32 = ctypes.windll.kernel32
+            k32.CreateFileW.restype = wintypes.HANDLE
+            k32.CreateFileW.argtypes = [
+                wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+            ]
+            h = k32.CreateFileW(
+                "CONIN$", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None, OPEN_EXISTING, 0, None,
+            )
+            if not h or h == INVALID_HANDLE_VALUE:
+                return False
+            try:
+                mode = wintypes.DWORD()
+                return bool(k32.GetConsoleMode(h, ctypes.byref(mode)))
+            finally:
+                k32.CloseHandle(h)
         with open("/dev/tty", "r"):
             return True
     except Exception:
@@ -338,7 +376,12 @@ def _backend_tk_classic(cfg: PromptConfig) -> str:
     except Exception:
         pass
 
-    if self_test is not None:
+    selftest_action = (os.environ.get(SELFTEST_ACTION_ENV) or "").strip().lower()
+    if selftest_action == "cancel":
+        root.after(200, cancel)
+    elif selftest_action == "timeout":
+        root.after(200, on_timeout)
+    elif self_test is not None:
         def fake():
             var.set("yes" if cfg.mode == "confirm" else self_test)
             accept()
@@ -631,7 +674,8 @@ def emit(cfg: PromptConfig, value: str, backend: str) -> None:
         payload = {"ok": True, "backend": backend, "mode": cfg.mode, "value": value}
         sys.stdout.buffer.write(json.dumps(payload, ensure_ascii=False).encode("utf-8") + b"\n")
     else:
-        sys.stdout.buffer.write(value.encode("utf-8", "surrogateescape") + b"\n")
+        ending = b"" if cfg.no_newline else b"\n"
+        sys.stdout.buffer.write(value.encode("utf-8", "surrogateescape") + ending)
     sys.stdout.buffer.flush()
 
 
@@ -669,6 +713,10 @@ def run_prompt(cfg: PromptConfig) -> int:
         except PromptTimeout as exc:
             emit_error(cfg, EXIT_TIMEOUT, "timeout", str(exc))
             return EXIT_TIMEOUT
+
+        # Strip only stray trailing CR from Windows/osascript/zenity; never touch spaces or tabs.
+        if isinstance(value, str):
+            value = value.rstrip("\r")
 
         problem = validate(cfg, value)
         if problem:
@@ -811,16 +859,39 @@ def build_parser() -> argparse.ArgumentParser:
     secret.add_argument("--charset", default="any", choices=["any", "digits", "alnum"])
     secret.add_argument("--allow-empty", action="store_true")
     secret.add_argument("--no-mask", action="store_true", help="show the typed characters")
+    secret.add_argument("-n", "--no-newline", action="store_true", help="omit trailing newline on stdout")
 
     totp = sub.add_parser("totp", help="ask for a 6-digit one-time code")
     add_common(totp)
+    totp.add_argument("--min-len", type=int, default=6)
+    totp.add_argument("--max-len", type=int, default=6)
+    totp.add_argument("-n", "--no-newline", action="store_true", help="omit trailing newline on stdout")
     totp.set_defaults(prompt="Enter the 6-digit code", mode="totp")
 
     confirm = sub.add_parser("confirm", help="ask a yes/no question")
     add_common(confirm)
     confirm.add_argument("--command", dest="command_text", default="",
                          help="the exact command being approved, shown verbatim")
+    confirm.add_argument("-n", "--no-newline", action="store_true", help="omit trailing newline on stdout")
     confirm.set_defaults(mode="confirm")
+
+    pass_p = sub.add_parser("pass", help="ask for master passphrase (reuses cached session unless --no-session)")
+    add_common(pass_p)
+    pass_p.add_argument("--min-len", type=int, default=0)
+    pass_p.add_argument("--max-len", type=int, default=0)
+    pass_p.add_argument("--no-session", action="store_true", help="ignore cached master passphrase session")
+    pass_p.add_argument("-n", "--no-newline", action="store_true", help="omit trailing newline on stdout")
+
+    vault_p = sub.add_parser("vault", help="prompt for a secret and store it directly into v54-vault")
+    add_common(vault_p)
+    vault_p.add_argument("--vault-key", dest="vault_key", default="", help="vault key name (e.g. nas/dsm_password)")
+
+    classify_p = sub.add_parser("classify", help="classify a protocol prompt without opening a dialog")
+    classify_p.add_argument("text", nargs="+", help="prompt text to classify")
+    classify_p.add_argument("--lang", default="auto", choices=["auto", "zh", "en"])
+    classify_p.add_argument("--json", dest="as_json", action="store_true")
+
+    sub.add_parser("version", help="print version and exit")
 
     check = sub.add_parser("check", help="report environment readiness")
     check.add_argument("--json", dest="as_json", action="store_true")
@@ -834,55 +905,354 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-COMMANDS = ("secret", "totp", "confirm", "check", "backends", "version")
+COMMANDS = ("secret", "totp", "confirm", "pass", "vault", "classify", "check", "backends", "version")
 PROTOCOL_NAMES = (
     "ssh-askpass", "ssh-askpass.exe",
     "sudo-askpass", "sudo-askpass.exe",
     "git-askpass", "git-askpass.exe",
 )
 
+AUTH_KEYWORDS = (
+    "password", "passphrase", "passcode", "pin", "token", "secret", "key",
+    "username", "user name", "login", "sudo", "yes/no", "fingerprint",
+    "verification", "totp", "otp", "2fa", "code", "credential", "auth",
+    "密码", "口令", "动态码", "验证码", "密钥", "令牌", "确认",
+)
 
-def protocol_mode(exe_name: str) -> bool:
+LEGACY_FLAG_MAP = {
+    "-title": "--title",
+    "-prompt": "--prompt",
+    "-note": "--note",
+    "-timeoutsec": "--timeout",
+    "-timeout": "--timeout",
+    "-maxlength": "--max-len",
+    "-minlength": "--min-len",
+    "-json": "--json",
+    "-nomask": "--no-mask",
+    "-nonewline": "--no-newline",
+    "-lang": "--lang",
+    "-theme": "--theme",
+    "-backend": "--backend",
+    "-source": "--source",
+    "-ui": "--ui",
+    "-vaultkey": "--vault-key",
+    "-nosession": "--no-session",
+    "-allowempty": "--allow-empty",
+    "-charset": "--charset",
+    "-command": "--command",
+}
+
+
+def normalize_argv(raw_argv: list) -> list:
+    """Translate single-dash PowerShell legacy flags (e.g. -Title) to argparse flags."""
+    if not raw_argv:
+        return raw_argv
+    first = raw_argv[0]
+    if not (first in COMMANDS or first.startswith("-")):
+        return raw_argv
+    out = []
+    for tok in raw_argv:
+        mapped = LEGACY_FLAG_MAP.get(tok.lower())
+        out.append(mapped if mapped is not None else tok)
+    return out
+
+
+def _stem_lower(path_str: str) -> str:
+    base = os.path.basename(path_str or "").lower()
+    for ext in (".exe", ".cmd", ".ps1", ".pyz", ".py"):
+        if base.endswith(ext):
+            return base[:-len(ext)]
+    return base
+
+
+def looks_like_protocol_prompt(raw_argv: list) -> bool:
+    """Heuristic detection for OpenSSH / Git / sudo askpass prompt strings."""
+    if not raw_argv:
+        return False
+    first = raw_argv[0]
+    if first.startswith("-") or first in COMMANDS:
+        return False
+    joined = " ".join(raw_argv).strip()
+    if not joined:
+        return False
+    if joined[-1] in (":", "?", "\uff1a", "\uff1f"):
+        return True
+    low = joined.lower()
+    if re.search(r"\b[a-z0-9._-]+@[a-z0-9._-]+\b", low):
+        return True
+    if any(ch.isspace() for ch in joined) and any(kw in low for kw in AUTH_KEYWORDS):
+        return True
+    return False
+
+
+def protocol_mode(exe_name: str, raw_argv: Optional[list] = None) -> bool:
     """True when we are being driven by OpenSSH / sudo / git as an askpass helper."""
     flag = os.environ.get("ASKPASS_PROTOCOL", "").strip().lower()
     if flag in ("1", "true", "yes", "on"):
         return True
-    return os.path.basename(exe_name).lower() in PROTOCOL_NAMES
+    base = os.path.basename(exe_name).lower()
+    if base in PROTOCOL_NAMES:
+        return True
+    my_stem = _stem_lower(exe_name)
+    for var in ("SSH_ASKPASS", "GIT_ASKPASS", "SUDO_ASKPASS"):
+        val = os.environ.get(var, "").strip()
+        if val and _stem_lower(val) == my_stem and raw_argv and raw_argv[0] not in COMMANDS and not raw_argv[0].startswith("-"):
+            return True
+    if raw_argv and looks_like_protocol_prompt(raw_argv):
+        return True
+    return False
 
 
-def askpass_protocol_config(raw):
-    """Map the askpass protocol (SSH_ASKPASS & friends) onto a prompt config.
+def _extract_host(text: str) -> str:
+    m = re.search(r"https?://(?:[^@/\s]+@)?([^/'\"\s:]+)", text, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    m = re.search(r"'([^']+)'", text)
+    if m:
+        return m.group(1)
+    return ""
 
-    OpenSSH, sudo and git all invoke the helper with a single positional
-    argument that holds the prompt text. Supporting it means the tool can be
-    dropped into SSH_ASKPASS / SUDO_ASKPASS / GIT_ASKPASS as-is.
-    """
+
+def _extract_key_name(text: str) -> str:
+    m = re.search(r"['\"]([^'\"\n]+)['\"]", text)
+    if not m:
+        m = re.search(r"(?:passphrase\s+for\s+key|私钥口令|密钥口令|key|密钥)\s*['\"]?([^'\"\n:：]+)['\"]?", text, re.IGNORECASE)
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    return os.path.basename(raw.rstrip("/\\")) or raw
+
+
+def classify_protocol_prompt(raw: str, lang: str = "auto") -> dict:
+    """Classify an askpass protocol prompt into structured mode/mask/title metadata."""
+    text = (raw or "").strip()
+    low = text.lower()
+    eff_lang = resolve_language(lang)
+    zh = eff_lang == "zh"
+
+    # 1. SSH host-key / yes-no confirmation
+    if (
+        "yes/no" in low
+        or "continue connecting" in low
+        or ("fingerprint" in low and ("authenticity" in low or "trust" in low or "continue" in low))
+        or ("继续连接" in text)
+        or ("指纹" in text and ("确认" in text or "信任" in text))
+    ):
+        return {
+            "kind": "ssh_confirm",
+            "mode": "confirm",
+            "mask": False,
+            "charset": "any",
+            "min_len": 0,
+            "max_len": 0,
+            "title": "SSH 主机确认" if zh else "SSH Host Verification",
+        }
+
+    # 2. Git / HTTP Username (unmasked!)
+    if (
+        "username for" in low
+        or re.search(r"\buser\s*name\s*[:：]", low)
+        or re.search(r"^\s*login\s*[:：]", low)
+        or ("用户名" in text and "密码" not in text)
+    ) and "password" not in low and "密码" not in text:
+        host = _extract_host(text)
+        base_title = "Git 用户名" if zh else "Git Username"
+        return {
+            "kind": "git_username",
+            "mode": "secret",
+            "mask": False,
+            "charset": "any",
+            "min_len": 0,
+            "max_len": 0,
+            "title": f"{base_title} · {host}" if host else base_title,
+        }
+
+    # 3. Git / HTTP Password or Token
+    if "password for" in low and ("http://" in low or "https://" in low or "git" in low):
+        host = _extract_host(text)
+        base_title = "Git 凭据 / 令牌" if zh else "Git Password / Token"
+        return {
+            "kind": "git_password",
+            "mode": "secret",
+            "mask": True,
+            "charset": "any",
+            "min_len": 0,
+            "max_len": 0,
+            "title": f"{base_title} · {host}" if host else base_title,
+        }
+
+    # 4. SSH Key Passphrase
+    if "passphrase for key" in low or "passphrase" in low or "私钥口令" in text or "密钥口令" in text:
+        key_name = _extract_key_name(text)
+        base_title = "SSH 私钥口令" if zh else "SSH Key Passphrase"
+        return {
+            "kind": "ssh_passphrase",
+            "mode": "secret",
+            "mask": True,
+            "charset": "any",
+            "min_len": 0,
+            "max_len": 0,
+            "title": f"{base_title} · {key_name}" if key_name else base_title,
+        }
+
+    # 5. SSH Password (<user>@<host>'s password:)
+    m_ssh = re.search(r"([a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+)(?:'s)?\s+(?:password|密码)", text, re.IGNORECASE)
+    if m_ssh:
+        target = m_ssh.group(1)
+        base_title = "SSH 密码" if zh else "SSH Password"
+        return {
+            "kind": "ssh_password",
+            "mode": "secret",
+            "mask": True,
+            "charset": "any",
+            "min_len": 0,
+            "max_len": 0,
+            "title": f"{base_title} · {target}",
+        }
+
+    # 6. Sudo Password
+    if "[sudo]" in low or re.search(r"\bsudo\b", low):
+        m_user = re.search(r"for\s+([a-zA-Z0-9._-]+)\s*[:：]", text, re.IGNORECASE)
+        if not m_user:
+            m_user = re.search(r"(?:\[sudo\]\s*)?([a-zA-Z0-9._-]+)\s*的密码", text)
+        base_title = "sudo 密码" if zh else "sudo Password"
+        return {
+            "kind": "sudo_password",
+            "mode": "secret",
+            "mask": True,
+            "charset": "any",
+            "min_len": 0,
+            "max_len": 0,
+            "title": f"{base_title} · {m_user.group(1)}" if m_user else base_title,
+        }
+
+    # 7. TOTP / 2FA / One-time code
+    if any(k in low for k in ("totp", "2fa", "one-time", "verification code", "6-digit", "otp code")) or any(
+        k in text for k in ("动态码", "验证码", "一次性密码")
+    ):
+        return {
+            "kind": "totp",
+            "mode": "totp",
+            "mask": True,
+            "charset": "digits",
+            "min_len": 6,
+            "max_len": 6,
+            "title": "动态验证码 (TOTP)" if zh else "Verification Code (TOTP)",
+        }
+
+    # 8. Generic secret
+    return {
+        "kind": "secret",
+        "mode": "secret",
+        "mask": True,
+        "charset": "any",
+        "min_len": 0,
+        "max_len": 0,
+        "title": "凭据请求" if zh else "Credentials Requested",
+    }
+
+
+def askpass_protocol_config(raw: str) -> PromptConfig:
+    """Map the askpass protocol (SSH_ASKPASS & friends) onto a prompt config."""
+    lang = os.environ.get("ASKPASS_LANG", "auto")
+    info = classify_protocol_prompt(raw, lang=lang)
     return PromptConfig(
-        mode="secret",
-        title=os.environ.get("ASKPASS_TITLE", default_protocol_title()),
+        mode=info["mode"],
+        title=os.environ.get("ASKPASS_TITLE") or info["title"],
         prompt=raw,
         timeout=DEFAULT_TIMEOUT,
+        min_len=info["min_len"],
+        max_len=info["max_len"],
+        charset=info["charset"],
+        mask=info["mask"],
         requestor=os.environ.get("ASKPASS_SOURCE", "").strip(),
         theme=os.environ.get("ASKPASS_THEME", "auto"),
-        lang=os.environ.get("ASKPASS_LANG", "auto"),
+        lang=lang,
         ui=os.environ.get("ASKPASS_UI", "brand"),
     )
 
 
+def _try_cached_master_pass() -> Optional[str]:
+    env_val = os.environ.get("V54_MASTER_PASS")
+    if env_val:
+        return env_val
+    if os_name() == "windows":
+        root_cmd = r"D:\agent\ai\projects\via54OS\bin\v54-root.cmd"
+        if os.path.isfile(root_cmd):
+            try:
+                proc = subprocess.run(
+                    [root_cmd, "pass"], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=5,
+                    stdin=subprocess.DEVNULL,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    return proc.stdout.splitlines()[0]
+            except Exception:
+                return None
+    return None
+
+
+def _run_vault_store(args, cfg: PromptConfig) -> int:
+    vault_key = (getattr(args, "vault_key", "") or "").strip()
+    if not vault_key:
+        emit_error(cfg, EXIT_USAGE, "usage", "vault mode requires --vault-key <name>")
+        return EXIT_USAGE
+    if os_name() == "windows":
+        prompt_ps1 = r"D:\agent\ai\projects\via54OS\bin\v54-prompt.ps1"
+        if os.path.isfile(prompt_ps1):
+            ps_args = [
+                "powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
+                "-File", prompt_ps1, "-VaultKey", vault_key,
+            ]
+            if cfg.title and cfg.title != "via54Askpass":
+                ps_args += ["-Title", cfg.title]
+            if cfg.prompt and cfg.prompt != "Enter value":
+                ps_args += ["-Prompt", cfg.prompt]
+            if cfg.note:
+                ps_args += ["-Note", cfg.note]
+            if cfg.timeout > 0:
+                ps_args += ["-TimeoutSec", str(cfg.timeout)]
+            proc = subprocess.run(ps_args)
+            return proc.returncode
+    emit_error(cfg, EXIT_NO_BACKEND, "no-backend", "v54-prompt.ps1 is not available on this host")
+    return EXIT_NO_BACKEND
+
+
 def main(argv=None) -> int:
+    _configure_stdio()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    exe_name = sys.argv[0]
+    exe_name = os.environ.get("VIA54_ASKPASS_ARGV0") or sys.argv[0]
+    exe_stem = _stem_lower(exe_name)
+
+    if not raw_argv and exe_stem.startswith("v54-ask"):
+        raw_argv = ["secret"]
+
     if (
         raw_argv
         and not raw_argv[0].startswith("-")
         and raw_argv[0] not in COMMANDS
-        and protocol_mode(exe_name)
+        and protocol_mode(exe_name, raw_argv)
     ):
         return run_prompt(askpass_protocol_config(" ".join(raw_argv)))
 
+    norm_argv = normalize_argv(raw_argv)
+    if norm_argv and norm_argv[0].startswith("-") and norm_argv[0] not in ("-h", "--help", "--version"):
+        if norm_argv[0] in ("--title", "--prompt", "--note", "--timeout", "--max-len", "--min-len", "--json", "--no-mask", "--no-newline", "--lang", "--theme", "--backend", "--source", "--ui", "--allow-empty", "--charset"):
+            norm_argv = ["secret"] + norm_argv
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(norm_argv)
 
+    if args.command == "version":
+        sys.stdout.buffer.write(f"via54Askpass {__version__}\n".encode("utf-8"))
+        sys.stdout.buffer.flush()
+        return EXIT_OK
+    if args.command == "classify":
+        text = " ".join(args.text)
+        info = classify_protocol_prompt(text, lang=getattr(args, "lang", "auto"))
+        info["prompt"] = text
+        sys.stdout.buffer.write((json.dumps(info, ensure_ascii=False) + "\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
+        return EXIT_OK
     if args.command == "check":
         return cmd_check(PromptConfig(as_json=getattr(args, "as_json", False), theme=getattr(args, "theme", "auto"),
                                   lang=getattr(args, "lang", "auto"),
@@ -902,6 +1272,7 @@ def main(argv=None) -> int:
         timeout=args.timeout,
         backend=args.backend,
         as_json=args.as_json,
+        no_newline=getattr(args, "no_newline", False),
         theme=getattr(args, "theme", "auto"),
         lang=getattr(args, "lang", "auto"),
         ui=getattr(args, "ui", "brand"),
@@ -923,6 +1294,18 @@ def main(argv=None) -> int:
         cfg.charset = "digits"
     elif args.command == "confirm":
         cfg.mode = "confirm"
+    elif args.command == "pass":
+        cfg.mode = "secret"
+        cfg.mask = True
+        if cfg.title == "via54Askpass":
+            cfg.title = "via54 主密码" if resolve_language(cfg.lang) == "zh" else "via54 Master Passphrase"
+        if not getattr(args, "no_session", False):
+            cached = _try_cached_master_pass()
+            if cached:
+                emit(cfg, cached, "session")
+                return EXIT_OK
+    elif args.command == "vault":
+        return _run_vault_store(args, cfg)
 
     return run_prompt(cfg)
 

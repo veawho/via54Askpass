@@ -49,7 +49,7 @@ BRAND = {
     "product": "via54Askpass",
     "lab": "via54Lab",
     "tagline": "Scalable Automation Lab",
-    "version": "1.2.1",
+    "version": "1.3.0",
 }
 
 SUPPORTED_LANGUAGES = ("zh", "en")
@@ -523,7 +523,17 @@ class V54Field(tk.Frame):
         self.canvas.bind("<Button-1>", lambda _e: self.entry.focus_set())
 
     def _digits(self, proposed: str) -> bool:
-        return proposed.isdigit() or proposed == ""
+        if proposed == "":
+            return True
+        if proposed.isdigit():
+            if len(proposed) == 1:
+                return True
+            self.after_idle(lambda p=proposed: self.set(p))
+            return False
+        digits = "".join(ch for ch in proposed if ch.isdigit())
+        if len(digits) > 1:
+            self.after_idle(lambda p=digits: self.set(p))
+        return False
 
     def _layout(self, event=None):
         w = self.canvas.winfo_width()
@@ -596,7 +606,17 @@ class V54CodeCells(tk.Frame):
             self.cells.append(cell)
 
     def _digits(self, proposed: str) -> bool:
-        return proposed.isdigit() or proposed == ""
+        if proposed == "":
+            return True
+        if proposed.isdigit():
+            if len(proposed) == 1:
+                return True
+            self.after_idle(lambda p=proposed: self.set(p))
+            return False
+        digits = "".join(ch for ch in proposed if ch.isdigit())
+        if len(digits) > 1:
+            self.after_idle(lambda p=digits: self.set(p))
+        return False
 
     def _paint(self, index: int, focused: bool) -> None:
         cell = self.cells[index]
@@ -854,7 +874,7 @@ class PromptSurface:
         self.clock = tk.Label(footer, text="", bg=t["surface"], fg=t["text_faint"],
                               font=(self.mono, 9), anchor="w")
         self.clock.pack(side="left")
-        if not getattr(self.cfg, "mask", True) and self.field is not None:
+        if getattr(self.cfg, "mask", True) and self.field is not None:
             reveal = tk.Label(footer, text=self._t("显示", "Reveal"), bg=t["surface"],
                               fg=t["text_muted"], font=(self.family, 9), cursor="hand2")
             reveal.pack(side="right", padx=(0, 12))
@@ -980,6 +1000,13 @@ class PromptSurface:
 
     def _start_clock(self) -> None:
         timeout = getattr(self.cfg, "timeout", 0) or 0
+        selftest_action = (os.environ.get("ASKPASS_SELFTEST_ACTION") or "").strip().lower()
+        if selftest_action == "cancel":
+            self.root.after(200, self.cancel)
+            return
+        if selftest_action == "timeout":
+            self.root.after(200, self.timeout)
+            return
         if self.selftest is not None:
             self.root.after(360, self._selftest_fill)
             return

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import shutil
 import sys
@@ -112,16 +113,18 @@ def build_source_zip(dist: Path, version: str) -> Path:
 
 
 def build_zipapp(dist: Path, version: str) -> Path:
-    """生成单文件 zipapp，入口转发到 ``askpass.main``。"""
+    """生成单文件 zipapp（含 #!/usr/bin/env python3 shebang），入口转发到 ``askpass.main``。"""
     target = dist / ("via54askpass-%s.pyz" % version)
     with tempfile.TemporaryDirectory(prefix="askpass-pyz-") as tmp:
         stage = Path(tmp)
         for rel in MODULES:
             shutil.copy2(ROOT / rel, stage / rel)
         (stage / "__main__.py").write_text(ZIPAPP_MAIN, encoding="utf-8")
-        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in sorted(stage.iterdir()):
                 zf.write(item, item.name)
+        target.write_bytes(b"#!/usr/bin/env python3\n" + buf.getvalue())
     # zipapp 的可执行位（Linux/macOS 上可直接 ./via54askpass-<ver>.pyz）
     try:
         target.chmod(0o755)
