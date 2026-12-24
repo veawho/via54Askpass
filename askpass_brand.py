@@ -55,39 +55,39 @@ BRAND = {
 SUPPORTED_LANGUAGES = ("zh", "en")
 
 # ---------------------------------------------------------------------------
-# design tokens (mirrors via54Brand/tokens/via54lab-tokens.json)
+# design tokens (mirrors via54Brand/tokens/via54-desktop-palette.json v6.1)
 # ---------------------------------------------------------------------------
 
 LIGHT = {
-    "canvas": "#F2F6FD",
+    "canvas": "#F5F6F8",
     "surface": "#FFFFFF",
-    "surface_alt": "#F8FAFD",
-    "surface_sunken": "#E8F0FC",
-    "border": "#D9E8FF",
-    "border_strong": "#B8D4FF",
-    "text": "#071842",
-    "text_muted": "#5A6B8C",
-    "text_faint": "#8A9AB5",
+    "surface_alt": "#EEF0F4",
+    "surface_sunken": "#E3E7EE",
+    "border": "#E2E5EB",
+    "border_strong": "#CBD5E1",
+    "text": "#111318",
+    "text_muted": "#4B5565",
+    "text_faint": "#7A8496",
     "primary": "#0866FF",
-    "primary_hover": "#1E88FF",
-    "primary_press": "#0047D6",
+    "primary_hover": "#0052D9",
+    "primary_press": "#003EC4",
     "on_primary": "#FFFFFF",
-    "pill_bg": "#EEF5FF",
-    "pill_fg": "#0047D6",
-    "success": "#059669",
-    "warning": "#D97706",
-    "danger": "#DC2626",
-    "danger_soft": "#FDECEC",
-    "shadow": "#DCE7F7",
-    "hover_ghost": "#EEF5FF",
+    "pill_bg": "#E6F0FF",
+    "pill_fg": "#0866FF",
+    "success": "#167934",
+    "warning": "#9A5500",
+    "danger": "#B42318",
+    "danger_soft": "#FEECEB",
+    "shadow": "#DCE1EA",
+    "hover_ghost": "#EEF0F4",
 }
 
 DARK = {
-    "canvas": "#040D24",
-    "surface": "#091536",
-    "surface_alt": "#0F204B",
-    "surface_sunken": "#162B61",
-    "border": "#162B61",
+    "canvas": "#111215",
+    "surface": "#1D1E22",
+    "surface_alt": "#25272D",
+    "surface_sunken": "#2E3138",
+    "border": "#31343D",
     "border_strong": "#1E3A7B",
     "text": "#EAF2FF",
     "text_muted": "#9DB0D4",
