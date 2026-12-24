@@ -149,19 +149,12 @@ def test_multi_terminal_matrix() -> None:
     print("\n--- 3. Multi-Terminal & Alias Matrix ---")
     val = "中文!#$%pass"
 
-    # All exe aliases
-    for alias in ("via54askpass.exe", "askpass.exe", "v54-ask.exe", "ssh-askpass.exe", "git-askpass.exe"):
-        exe_path = str(BIN_DIR / alias)
-        p = run_bin([exe_path, "Password for 'https://example.test':"], env_extra={"ASKPASS_SELFTEST_VALUE": val})
-        check(f"exe alias {alias} protocol mode", p.returncode == 0 and p.stdout == val.encode("utf-8") + b"\n",
-              f"rc={p.returncode} out={p.stdout!r} err={p.stderr!r}")
+    # Canonical single binary in protocol mode
+    p = run_bin([EXE, "Password for 'https://example.test':"], env_extra={"ASKPASS_SELFTEST_VALUE": val})
+    check("via54askpass.exe protocol mode", p.returncode == 0 and p.stdout == val.encode("utf-8") + b"\n",
+          f"rc={p.returncode} out={p.stdout!r} err={p.stderr!r}")
 
-    # v54-ask.exe with NO args defaults to secret
-    p = run_bin([str(BIN_DIR / "v54-ask.exe")], env_extra={"ASKPASS_SELFTEST_VALUE": "noarg-ok"})
-    check("v54-ask.exe no-args defaults to secret", p.returncode == 0 and p.stdout == b"noarg-ok\n",
-          f"rc={p.returncode} out={p.stdout!r}")
-
-    # Legacy PowerShell flags directly on via54askpass.exe
+    # Legacy PS flags directly on via54askpass.exe
     p = run_bin(
         [EXE, "secret", "-Title", "测试标题", "-Prompt", "请输入", "-Note", "说明", "-TimeoutSec", "30", "-MaxLength", "64", "-Json"],
         env_extra={"ASKPASS_SELFTEST_VALUE": val},
@@ -178,20 +171,31 @@ def test_multi_terminal_matrix() -> None:
     check("legacy bare -Title flag defaults to secret", p.returncode == 0 and p.stdout == b"bare-flag-ok\n",
           f"rc={p.returncode} out={p.stdout!r}")
 
-    # Legacy v54-ask.ps1 in BOTH STA and MTA
-    for mode_flag in ("-STA", "-MTA"):
-        p = run_bin(
-            ["powershell.exe", "-NoProfile", mode_flag, "-ExecutionPolicy", "Bypass",
-             "-File", str(BIN_DIR / "via54Askpass.ps1"), "secret", "-Title", "T", "-Prompt", "P"],
-            env_extra={"ASKPASS_SELFTEST_VALUE": "ps-ok"},
-        )
-        check(f"via54Askpass.ps1 under PowerShell {mode_flag}", p.returncode == 0 and p.stdout.strip() == b"ps-ok",
-              f"rc={p.returncode} out={p.stdout!r} err={p.stderr!r}")
+    # Confirm all deleted legacy popup tools/aliases are ABSENT
+    removed_names = [
+        "v54-ui.cmd", "v54-ui.ps1", "v54-prompt.ps1",
+        "v54-ask", "v54-ask.cmd", "v54-ask.ps1", "v54-ask.exe",
+        "via54Askpass.cmd", "via54Askpass.ps1",
+        "askpass", "askpass.exe", "ssh-askpass.exe", "git-askpass.exe",
+    ]
+    leftover = [n for n in removed_names if (BIN_DIR / n).exists()]
+    check("all legacy popup tools and duplicate aliases removed", not leftover, f"leftover={leftover}")
 
-    # Legacy v54-ask.cmd & CMD /c
-    p = run_bin(["cmd.exe", "/c", str(BIN_DIR / "v54-ask.cmd"), "secret", "--title", "t", "--prompt", "p"],
+    # Confirm v54-root.ps1 parses cleanly and has zero Show-V54Input / Read-Host -AsSecureString
+    root_ps1 = BIN_DIR / "v54-root.ps1"
+    root_text = root_ps1.read_text(encoding="utf-8")
+    check("v54-root.ps1 free of Show-V54Input and Read-Host",
+          "Show-V54Input" not in root_text and "Read-Host" not in root_text)
+    p_parse = run_bin([
+        "powershell.exe", "-NoProfile", "-Command",
+        f"$errs=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('{root_ps1}', [ref]$null, [ref]$errs); if ($errs.Count -gt 0) {{ $errs | ForEach-Object {{ $_.Message }}; exit 1 }}"
+    ])
+    check("v54-root.ps1 PowerShell AST syntax OK", p_parse.returncode == 0, p_parse.stdout.decode("utf-8", "replace"))
+
+    # CMD /c via54askpass.exe
+    p = run_bin(["cmd.exe", "/c", EXE, "secret", "--title", "t", "--prompt", "p"],
                 env_extra={"ASKPASS_SELFTEST_VALUE": "cmd-ok"})
-    check("cmd.exe /c v54-ask.cmd", p.returncode == 0 and p.stdout == b"cmd-ok\n",
+    check("cmd.exe /c via54askpass.exe", p.returncode == 0 and p.stdout == b"cmd-ok\n",
           f"rc={p.returncode} out={p.stdout!r} err={p.stderr!r}")
 
     # PowerShell expression capture
@@ -203,10 +207,10 @@ def test_multi_terminal_matrix() -> None:
     check("PowerShell command capture UTF-8", p.returncode == 0 and p.stdout == "pwsh-中文-ok".encode("utf-8"),
           f"rc={p.returncode} out={p.stdout!r} err={p.stderr!r}")
 
-    # Git Bash: which all shims + secret roundtrip with Chinese args
+    # Git Bash: which via54askpass + secret roundtrip with Chinese args
     if os.path.isfile(GIT_BASH):
-        p = run_bin([GIT_BASH, "-c", "which via54Askpass via54askpass askpass v54-ask"])
-        check("Git Bash which finds all 4 shims", p.returncode == 0 and len(p.stdout.decode("utf-8").splitlines()) == 4,
+        p = run_bin([GIT_BASH, "-c", "which via54askpass"])
+        check("Git Bash which finds via54askpass", p.returncode == 0 and "via54askpass" in p.stdout.decode("utf-8"),
               f"rc={p.returncode} out={p.stdout!r} err={p.stderr!r}")
 
         p = run_bin([GIT_BASH, "-c", "via54askpass secret --title '中文测试' --prompt '请输入'"],

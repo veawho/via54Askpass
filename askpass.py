@@ -692,7 +692,8 @@ def emit_error(cfg: PromptConfig, code: int, reason: str, message: str) -> None:
 # driver
 # --------------------------------------------------------------------------
 
-def run_prompt(cfg: PromptConfig) -> int:
+def _capture_prompt(cfg: PromptConfig) -> tuple:
+    """Run prompt backends and return (exit_code, value, backend_name)."""
     candidates = [cfg.backend] if cfg.backend != "auto" else backend_candidates()
     errors = []
     for name in candidates:
@@ -709,10 +710,10 @@ def run_prompt(cfg: PromptConfig) -> int:
             continue
         except PromptCancelled:
             emit_error(cfg, EXIT_CANCEL, "cancelled", "the user dismissed the prompt")
-            return EXIT_CANCEL
+            return EXIT_CANCEL, "", name
         except PromptTimeout as exc:
             emit_error(cfg, EXIT_TIMEOUT, "timeout", str(exc))
-            return EXIT_TIMEOUT
+            return EXIT_TIMEOUT, "", name
 
         # Strip only stray trailing CR from Windows/osascript/zenity; never touch spaces or tabs.
         if isinstance(value, str):
@@ -721,13 +722,19 @@ def run_prompt(cfg: PromptConfig) -> int:
         problem = validate(cfg, value)
         if problem:
             emit_error(cfg, EXIT_INVALID, "invalid", problem)
-            return EXIT_INVALID
-        emit(cfg, value, name)
-        return EXIT_OK
+            return EXIT_INVALID, "", name
+        return EXIT_OK, value, name
 
     emit_error(cfg, EXIT_NO_BACKEND, "no-backend",
                "no usable input backend here (" + "; ".join(errors or ["none"]) + ")")
-    return EXIT_NO_BACKEND
+    return EXIT_NO_BACKEND, "", ""
+
+
+def run_prompt(cfg: PromptConfig) -> int:
+    code, value, backend = _capture_prompt(cfg)
+    if code == EXIT_OK:
+        emit(cfg, value, backend)
+    return code
 
 
 def _usage(cfg: PromptConfig, message: str) -> int:
@@ -1192,30 +1199,88 @@ def _try_cached_master_pass() -> Optional[str]:
     return None
 
 
+VAULT_PRESETS = {
+    "nas/dsm_password": (
+        "via54 凭据入库 · 群晖 NAS",
+        "请输入 群晖 NAS（10.0.0.197）账号 veawho 的 DSM 登录密码",
+        "用途：让 v54-root 在 NAS 上执行 sudo。密码只写入凭据库，不回显、不写日志、不进仓库。",
+    ),
+}
+
+
 def _run_vault_store(args, cfg: PromptConfig) -> int:
     vault_key = (getattr(args, "vault_key", "") or "").strip()
     if not vault_key:
         emit_error(cfg, EXIT_USAGE, "usage", "vault mode requires --vault-key <name>")
         return EXIT_USAGE
-    if os_name() == "windows":
-        prompt_ps1 = r"D:\agent\ai\projects\via54OS\bin\v54-prompt.ps1"
-        if os.path.isfile(prompt_ps1):
-            ps_args = [
-                "powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass",
-                "-File", prompt_ps1, "-VaultKey", vault_key,
-            ]
-            if cfg.title and cfg.title != "via54Askpass":
-                ps_args += ["-Title", cfg.title]
-            if cfg.prompt and cfg.prompt != "Enter value":
-                ps_args += ["-Prompt", cfg.prompt]
-            if cfg.note:
-                ps_args += ["-Note", cfg.note]
-            if cfg.timeout > 0:
-                ps_args += ["-TimeoutSec", str(cfg.timeout)]
-            proc = subprocess.run(ps_args)
-            return proc.returncode
-    emit_error(cfg, EXIT_NO_BACKEND, "no-backend", "v54-prompt.ps1 is not available on this host")
-    return EXIT_NO_BACKEND
+
+    vault_cmd = shutil.which("v54-vault") or r"D:\agent\ai\projects\via54OS\bin\v54-vault.cmd"
+    if not vault_cmd or not os.path.isfile(vault_cmd):
+        emit_error(cfg, EXIT_NO_BACKEND, "no-backend", "v54-vault CLI is not available on this host")
+        return EXIT_NO_BACKEND
+
+    preset = VAULT_PRESETS.get(vault_key)
+    zh = resolve_language(cfg.lang) == "zh"
+    secret_cfg = PromptConfig(
+        mode="secret",
+        title=(cfg.title if cfg.title and cfg.title != "via54Askpass" else (preset[0] if preset else ("via54 凭据入库" if zh else "via54 Vault Store"))),
+        prompt=(cfg.prompt if cfg.prompt and cfg.prompt != "Enter value" else (preset[1] if preset else (f"请输入要写入凭据库的密钥：{vault_key}" if zh else f"Enter secret value for '{vault_key}'"))),
+        note=(cfg.note or (preset[2] if preset else ("仅在本机内存中使用并直接加密入库，不回显、不写日志。" if zh else "Encrypted directly into vault; never echoed or logged."))),
+        timeout=cfg.timeout,
+        mask=True,
+        backend=cfg.backend,
+        theme=cfg.theme,
+        lang=cfg.lang,
+        ui=cfg.ui,
+        requestor=cfg.requestor,
+    )
+    code, secret_val, _ = _capture_prompt(secret_cfg)
+    if code != EXIT_OK:
+        return code
+
+    master = _try_cached_master_pass()
+    if not master:
+        master_cfg = PromptConfig(
+            mode="secret",
+            title="via54 主密码" if zh else "via54 Master Passphrase",
+            prompt="请输入主密码以解封凭据库" if zh else "Enter master vault passphrase",
+            note="仅在本机内存中使用，不写入磁盘、不写入日志。" if zh else "Used in memory only; never written to disk or logs.",
+            timeout=cfg.timeout,
+            mask=True,
+            backend=cfg.backend,
+            theme=cfg.theme,
+            lang=cfg.lang,
+            ui=cfg.ui,
+            requestor=cfg.requestor,
+        )
+        mcode, master, _ = _capture_prompt(master_cfg)
+        if mcode != EXIT_OK:
+            return mcode
+
+    child_env = os.environ.copy()
+    child_env["V54_MASTER_PASS"] = master
+    child_env["V54_SET_VALUE"] = secret_val
+    try:
+        proc = subprocess.run(
+            [vault_cmd, "set", vault_key, "--passphrase-env", "V54_MASTER_PASS", "--value-env", "V54_SET_VALUE"],
+            env=child_env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    finally:
+        child_env.pop("V54_MASTER_PASS", None)
+        child_env.pop("V54_SET_VALUE", None)
+
+    if proc.returncode == 0:
+        sys.stderr.write(f"askpass: stored '{vault_key}' into vault (value not echoed)\n")
+        sys.stderr.flush()
+        return EXIT_OK
+    safe_err = (proc.stderr or proc.stdout or "").replace(secret_val, "[REDACTED]").replace(master, "[REDACTED]").strip()
+    emit_error(cfg, 5, "vault-failed", safe_err or f"v54-vault exited {proc.returncode}")
+    return 5
 
 
 def main(argv=None) -> int:
