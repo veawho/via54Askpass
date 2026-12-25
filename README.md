@@ -102,6 +102,10 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\bin\askpass.py" -Target 
 | `askpass secret` | password, API key, token, passphrase | the value |
 | `askpass totp` | 6-digit one-time code | the code |
 | `askpass confirm` | yes / no question | `yes` or `no` |
+| `askpass pass` | master passphrase (reuses cached session unless `--no-session`) | the passphrase |
+| `askpass vault` | prompt and store encrypted directly into an encrypted vault (`--vault-key`) | success/status only |
+| `askpass classify` | classify a protocol prompt without opening a dialog | JSON / category |
+| `askpass version` | print version and exit | version string |
 | `askpass check` | environment report | human text or `--json` |
 | `askpass backends` | list candidate backends | text or `--json` |
 
@@ -330,6 +334,20 @@ sudo -A whoami
 ```
 
 Naming the executable `ssh-askpass`, `sudo-askpass` or `git-askpass` enables protocol mode without the variable. Unknown sub-commands still exit `2`, so a typo never turns into a blocking dialog.
+
+## Agent Skill & Zero-Leak MCP Integration
+
+This repository bundles the AAIF-standard skill at [`skills/via54-askpass/SKILL.md`](skills/via54-askpass/SKILL.md) (synced with [`veawho/via54Skills`](https://github.com/veawho/via54Skills)).
+
+**Do not wrap `via54askpass` as a standalone MCP server returning `stdout`.** MCP tool outputs enter the LLM context window and conversation logs, which would defeat the entire zero-leak guarantee. Instead, split by sensitivity:
+
+| Subcommand | Safe as MCP Tool? | Recommended Pattern |
+|---|---|---|
+| `confirm` | Yes (boolean only) | Expose `ops_askpass_confirm` inside an existing ops MCP returning `{ approved, exit_code, status }` |
+| `vault` | Yes (discard `stdout`) | Expose `ops_askpass_vault_store` with `stdout=DEVNULL` so plaintext encrypts straight to vault |
+| `secret`, `pass`, `totp` | **NO** | Invoke privately **in-process** inside scripts or a domain-bound browser auth broker (see `via54-webauth` in [`veawho/via54Skills`](https://github.com/veawho/via54Skills)) |
+
+---
 
 ## Security model
 
