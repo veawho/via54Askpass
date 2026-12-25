@@ -10,6 +10,16 @@
 </div>
 <!-- via54Lab-brand-header:end -->
 
+<!-- via54Lab-growth-cta:start -->
+<p align="center">
+  <a href="https://via54.net/index/plugin-via54askpass.html"><strong>🚀 原理与教程</strong></a> · 
+  <a href="https://via54.net/index/blog/sovereign-5-node-ai-mesh-askpass-aaif-skills.html"><strong>📖 网格安全实践</strong></a> · 
+  <a href="https://via54.net/mcp"><strong>🔌 MCP Index</strong></a> · 
+  <a href="https://via54.net/index/services.html?utm_source=github&utm_medium=readme&utm_campaign=via54Askpass"><strong>🛠️ 私有化部署 / 定制开发评估（30秒测算）</strong></a>
+</p>
+<p align="center"><sub>Enterprise private deployment, RAG tuning &amp; custom MCP integration — <a href="https://via54.net/index/services.html?utm_source=github&utm_medium=readme&utm_campaign=via54Askpass">get a 30s estimate &amp; full source code delivery on via54.net</a>.</sub></p>
+<!-- via54Lab-growth-cta:end -->
+
 ﻿# via54Askpass
 
 **A cross-platform secure prompt for AI agents.** When an agent needs a password,
