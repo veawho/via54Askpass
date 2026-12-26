@@ -521,6 +521,11 @@ already present.
 
 ---
 
+## English Overview & Live Resources
+
+- **English Guide (Zero-Plaintext Askpass for MCP, Claude Code & Codex CLI)**： [via54Askpass on via54.net (EN)](https://via54.net/index/en/plugin-via54askpass.html)
+- **MCP Plugins & Governance Matrix (EN)**： [via54Lab Plugins (EN)](https://via54.net/index/en/plugins.html)
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
