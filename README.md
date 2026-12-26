@@ -379,6 +379,8 @@ Vault, a sealed file) when you need persistence.
 
 ## Positioning against existing askpass tools
 
+> **Full English Guides**: [via54Askpass — Zero-Plaintext Credential Prompt for MCP, Claude Code & Codex CLI (EN)](https://via54.net/index/en/plugin-via54askpass.html) · [Sovereign 5-Node AI Mesh & Credential Isolation Benchmark (EN)](https://via54.net/index/en/blog/sovereign-5-node-ai-mesh-askpass-aaif-skills.html)
+
 Surveyed on 2026-12-17 with `gh search repos` and `gh api`; star counts are as reported that day. Full notes: [docs/competitors.md](docs/competitors.md).
 
 | Project | Stars | Stack | What it does | Where it stops short |
