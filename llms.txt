@@ -1,0 +1,30 @@
+# via54Askpass
+
+> 跨平台安全输入框：AI Agent 或终端需要密码、Token、TOTP 时，只在一个原生对话框里输入，秘密不进对话、日志、shell history 或进程参数。
+
+单文件 Python 脚本，仅用标准库，Python 3.8+，Windows / macOS / Linux 通用，无需安装。
+
+## 核心文档
+- [README.md](README.md)：完整说明、命令表与集成方式
+- [docs/agent-rule.md](docs/agent-rule.md)：给 Agent 的使用规则
+- [docs/brand-ui.md](docs/brand-ui.md)：弹窗界面与品牌规范
+- [docs/competitors.md](docs/competitors.md)：同类工具对比
+- [CLAUDE.md](CLAUDE.md)：仓库工程约定
+
+## 关键文件路径
+- `askpass.py`：唯一的运行入口（单文件，可独立分发）
+- `askpass_brand.py` / `askpass_brand_assets.py`：品牌与图标资源构建
+- `launcher/`：各平台启动器
+- `examples/`：调用示例
+- `skills/`：随附 Agent Skill 定义
+- `scripts/`：构建与发布脚本
+- `tools/`：辅助工具
+- `tests/`：测试
+- `dist/`：打包产物
+- `assets/`：图标与展示资源
+
+## 输出契约
+- 秘密值 → stdout，单行，无其他内容
+- 给人看的提示 → stderr
+- 子命令：`secret` / `totp` / `confirm` / `pass` / `vault` / `classify` / `version` / `check` / `backends`
+- 版本与兼容性以 `python3 askpass.py check`、`python3 askpass.py version` 的实际输出为准

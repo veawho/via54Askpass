@@ -1,3 +1,25 @@
+<!-- via54-gh-hero:start -->
+# via54Askpass
+
+> 一个跨平台安全输入框：AI Agent 或终端要密码、API Key、TOTP 时，只在这一个原生窗口里输入，秘密永远不进对话、日志、shell history 或进程参数。
+
+**核心能力**
+
+- 秘密只从 stdout 单行输出，给人看的提示全部走 stderr——Agent 拿到干净的值，人看到完整的文案
+- 6 类输入：`secret`（密码/Token）、`totp`（6 位动态码）、`confirm`（是/否）、`pass`（主口令，可复用会话）、`vault`（直接加密入库）、`classify`（协议提示分类，不弹窗）
+- 单文件、仅标准库、Python 3.8+，Windows / macOS / Linux 共用同一份 `askpass.py`
+- 自检与后端可查：`askpass check` 出环境报告（`--json` 机读），`askpass backends` 列出候选后端
+
+**快速开始**
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/veawho/via54Askpass/main/askpass.py
+python3 askpass.py check && python3 askpass.py secret --prompt "Personal token"
+```
+
+文档索引：[llms.txt](./llms.txt) · 完整说明见下方原有章节。
+<!-- via54-gh-hero:end -->
+
 <!-- via54Lab-brand-header:start -->
 <div align="center">
   <img src="./assets/via54-icon-128.png?v=70" alt="via54Askpass" width="64" height="64" />
@@ -26,7 +48,6 @@
 > *AI needs a key? Answer a native popup—secrets never touch chat.*
 <!-- via54Lab-tagline:end -->
 
-﻿# via54Askpass
 
 **A cross-platform secure prompt for AI agents.** When an agent needs a password,
 an API key, a TOTP code or a passphrase, it opens a native dialog on the human's
