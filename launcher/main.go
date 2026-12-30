@@ -67,9 +67,7 @@ func findPython() (string, []string, error) {
 		}
 	}
 
-	candidates := []string{
-		`C:\Users\via54Lab\AppData\Local\Programs\Python\Python313\python.exe`,
-	}
+	candidates := []string{}
 	if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
 		pyRoot := filepath.Join(localApp, "Programs", "Python")
 		if entries, err := os.ReadDir(pyRoot); err == nil {
@@ -115,7 +113,7 @@ func findScript() (string, error) {
 	exeDir := filepath.Dir(exePath)
 
 	candidates := []string{
-		`D:\agent\ai\projects\via54Askpass\askpass.py`,
+		filepath.Join(filepath.Dir(filepath.Dir(exeDir)), "via54Askpass", "askpass.py"),
 		filepath.Join(exeDir, "askpass.py"),
 		filepath.Join(exeDir, "via54askpass.pyz"),
 	}

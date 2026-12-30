@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """via54Askpass - a cross-platform secure prompt for AI agents.
 
@@ -1003,7 +1003,14 @@ def protocol_mode(exe_name: str, raw_argv: Optional[list] = None) -> bool:
     my_stem = _stem_lower(exe_name)
     for var in ("SSH_ASKPASS", "GIT_ASKPASS", "SUDO_ASKPASS"):
         val = os.environ.get(var, "").strip()
-        if val and _stem_lower(val) == my_stem and raw_argv and raw_argv[0] not in COMMANDS and not raw_argv[0].startswith("-"):
+        if (
+            val
+            and _stem_lower(val) == my_stem
+            and raw_argv
+            and raw_argv[0] not in COMMANDS
+            and not raw_argv[0].startswith("-")
+            and looks_like_protocol_prompt(raw_argv)
+        ):
             return True
     if raw_argv and looks_like_protocol_prompt(raw_argv):
         return True
