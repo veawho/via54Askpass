@@ -114,6 +114,7 @@ jobs:
             dist/via54askpass-*.pyz
             dist/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 3
 
   publish:
     name: 发布 GitHub Release
